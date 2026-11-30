@@ -180,6 +180,33 @@ claude mcp add distopia -- "C:\caminho\Projeto Distopic\backend\.venv\Scripts\py
 Sem `--usuario`, usa o primeiro administrador. Em outros clientes (VS Code, Cursor, Claude Desktop),
 use o mesmo comando e argumentos na configuração de servidores MCP deles.
 
+## Terminal (CLI)
+
+`distopia` conversa com a Distopia pelo terminal. Ele é um cliente do servidor, como o aplicativo
+desktop: usa as mesmas contas, conversas, ferramentas e pedidos de autorização. O servidor precisa
+estar rodando.
+
+Uma vez só (em `backend/`), gere o `distopia.exe` na raiz do projeto; rode de novo se mover o projeto
+ou recriar o `.venv`:
+
+```powershell
+.\.venv\Scripts\python.exe instalar_cli.py
+```
+
+Com a raiz do projeto no PATH do usuário, funciona de qualquer pasta:
+
+```powershell
+distopia                          # conversa interativa (/ajuda mostra os comandos)
+distopia "o que tem no desktop?"  # uma pergunta só
+distopia --servidor http://cagatronco2000   # outro servidor (ou a variável DISTOPIA_SERVER_URL)
+```
+
+Na primeira vez pede usuário e senha. Depois a sessão fica salva em
+`%LOCALAPPDATA%\Distopia\cli-sessao.json` (só o cookie, nunca a senha) até o servidor reiniciar ou você
+usar `/logout`. Ações que alteram algo pedem `autorizar? [s/N]` no próprio terminal. Ctrl+C interrompe
+uma resposta; no prompt, só fecha com um segundo Ctrl+C (ou `/sair`). É um `.exe`, e não um `.cmd`,
+porque arquivo em lotes pergunta "Deseja finalizar o arquivo em lotes?" a cada Ctrl+C.
+
 ## Aplicativo desktop (Tauri)
 
 O aplicativo é só uma **janela para o servidor da Distopia**: ele não inclui nem inicia o backend.
