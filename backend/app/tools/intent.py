@@ -1,0 +1,52 @@
+"""Pedidos de listagem óbvios ("liste o F:\\", "e do desktop?") viram uma chamada de listar_diretorio
+feita pelo backend, antes do modelo.
+
+Motivo: o qwen2.5-coder:7b decide mal quando chamar ferramenta no meio de uma conversa. No 2º
+turno ele reaproveita a lista anterior, inventa pastas ou diz que não tem permissão (medido:
+1 acerto em 10). Aqui só entram pedidos inequívocos: intenção de listar + um alvo identificável
+(caminho absoluto ou o nome de uma pasta liberada). O resto continua com o modelo, e a chamada
+passa pelas mesmas validações de qualquer outra (tools.prepare / sandbox).
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ..config import settings
+from .procurar import _norm
+
+# "Área de Trabalho" é como o Windows em português chama o Desktop.
+_SYNONYMS = {"area de trabalho": "desktop"}
+_LIST = re.compile(
+    r"\b(list\w*|mostr\w*|exib\w*|o que (tem|ha|existe)|conteudo|quais (sao )?(as )?(pastas|arquivos)|"
+    r"(pastas|arquivos) (do|da|de|no|na)|e (do|da|no|na|o|a))\b"
+)
+_OTHER_ACTION = re.compile(r"\b(cri\w*|apag\w*|delet\w*|remov\w*|mov\w*|renome\w*|salv\w*|escrev\w*|edit\w*|abr\w*|le(ia|r)?)\b")
+_PATH = re.compile(r"(?<![\w])([a-z]:(?:\\[^\n\"'?*<>|]*)?)(?![\w])", re.IGNORECASE)
+
+
+def _target(text: str, roots: tuple[Path, ...]) -> str | None:
+    if m := _PATH.search(text):
+        path = m.group(1).rstrip(" .,;!")
+        return path + "\\" if path.endswith(":") else path  # "F:" sozinho = raiz do disco
+    norm = _norm(text)
+    for alias, name in _SYNONYMS.items():
+        norm = norm.replace(alias, name)
+    haystack = " " + re.sub(r"[^\w\- ]", " ", norm) + " "
+    for root in roots:
+        name = _norm(root.name)  # a raiz de um disco (F:\) não tem nome: só por caminho
+        if name and f" {name} " in haystack:
+            return str(root)
+    return None
+
+
+def listing_call(text: str, roots: tuple[Path, ...] | None = None) -> dict | None:
+    """Chamada no formato do Ollama ({"function": {...}}) ou None se o pedido não é inequívoco."""
+    roots = settings.allowed_roots if roots is None else roots
+    norm = _norm(text)
+    if len(norm) > 200 or not _LIST.search(norm) or _OTHER_ACTION.search(norm):
+        return None
+    target = _target(text, roots)
+    if target is None:
+        return None
+    return {"function": {"name": "listar_diretorio", "arguments": {"caminho": target}}}

@@ -135,6 +135,15 @@ class FileToolsTest(unittest.TestCase):
                 result = self.run_tool("criar_arquivo", {"caminho": caminho, "conteudo": "x"}, approved=True)
                 self.assertFalse(result.ok)
 
+    def test_create_folder_requires_approval(self):
+        result = self.run_tool("criar_pasta", {"caminho": "teste3"})
+        self.assertFalse(result.ok)
+        self.assertFalse((ROOT / "teste3").exists())
+
+        result = self.run_tool("criar_pasta", {"caminho": "teste3"}, approved=True)
+        self.assertTrue(result.ok)
+        self.assertTrue((ROOT / "teste3").is_dir())
+
 
 class ConfirmationFlowTest(unittest.TestCase):
     def run_agent(self, filename, approve):
@@ -153,7 +162,7 @@ class ConfirmationFlowTest(unittest.TestCase):
         async def collect():
             events = []
             async with httpx.AsyncClient(transport=httpx.MockTransport(fake_ollama)) as client:
-                async for event in agent.run(client, [{"role": "user", "content": "crie"}], ADMIN_CTX):
+                async for event in agent.run(client, [{"role": "user", "content": f"crie {filename}"}], ADMIN_CTX):
                     events.append(event)
                     if event["type"] == "confirm_request":
                         # Nada foi gravado enquanto o usuário não decide.
@@ -187,7 +196,7 @@ class ConfirmationFlowTest(unittest.TestCase):
 class AdminOnlyToolsTest(unittest.TestCase):
     """Ferramentas que tocam o disco do PC são exclusivas de administradores."""
 
-    DISK_TOOLS = {"listar_diretorio", "ler_arquivo", "criar_arquivo"}
+    DISK_TOOLS = {"listar_diretorio", "procurar", "ler_arquivo", "criar_arquivo", "criar_pasta"}
 
     def names(self, context):
         return {schema["function"]["name"] for schema in tools.ollama_schemas(context)}

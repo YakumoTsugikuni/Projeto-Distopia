@@ -21,6 +21,7 @@ backend/
       __init__.py        registro de ferramentas, níveis de risco, validação
       sandbox.py         confinamento de caminhos às pastas permitidas
       listar_diretorio.py  (leitura)
+      procurar.py          (leitura — acha pastas e arquivos pelo nome em todas as pastas liberadas)
       ler_arquivo.py       (leitura, paginada)
       criar_arquivo.py     (escrita — pede confirmação; cria as pastas do caminho)
       buscar_documentos.py (leitura — RAG sob demanda nos documentos da conta)

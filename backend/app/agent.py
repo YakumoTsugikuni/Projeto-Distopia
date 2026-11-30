@@ -10,10 +10,13 @@ import httpx
 from . import confirmations, tools
 from .config import settings
 from .ollama_client import chat_stream
+from .tools import intent
 from .tools.context import ToolContext
-from .tools.sandbox import ToolError
+from .tools.sandbox import ToolError, invented_name
 
 MAX_STEPS = 5  # limite de idas e voltas modelo<->ferramentas por mensagem
+# Ferramentas que criam algo com um nome: o nome tem de vir do pedido do usuário.
+CREATES_NAMED = {"criar_arquivo", "criar_pasta"}
 
 
 def trim_history(messages: list[dict]) -> list[dict]:
@@ -146,6 +149,19 @@ def _parse_text_tool_calls(content: str) -> list[dict]:
     return calls
 
 
+async def _no_chunks() -> AsyncIterator[dict]:
+    return
+    yield  # pragma: no cover - faz desta função um gerador assíncrono vazio
+
+
+def _forced_call(messages: list[dict], schemas: list[dict]) -> list[dict] | None:
+    offered = {s["function"]["name"] for s in schemas}
+    if "listar_diretorio" not in offered or not messages or messages[-1]["role"] != "user":
+        return None
+    call = intent.listing_call(messages[-1]["content"])
+    return [call] if call else None
+
+
 async def run(
     client: httpx.AsyncClient, history: list[dict], context: ToolContext | None = None
 ) -> AsyncIterator[dict]:
@@ -159,6 +175,8 @@ async def run(
     # O modelo só fica sabendo das ferramentas que esta conta pode usar; a
     # permissão é conferida de novo na execução (tools.prepare / tools.run).
     schemas = tools.ollama_schemas(context)
+    forced = _forced_call(messages, schemas)
+    request = messages[-1]["content"] if messages and messages[-1]["role"] == "user" else ""
 
     for _ in range(MAX_STEPS):
         content = ""
@@ -166,7 +184,9 @@ async def run(
         truncated = False
         streaming: bool | None = None  # None = ainda não decidido
         stream = _TextStream()
-        async for chunk in chat_stream(client, messages, schemas):
+        if forced:  # pedido de listagem inequívoco: o backend chama, o modelo só responde
+            calls, forced = forced, None
+        async for chunk in (_no_chunks() if calls else chat_stream(client, messages, schemas)):
             message = chunk.get("message") or {}
             if text := message.get("content"):
                 content += text
@@ -211,6 +231,18 @@ async def run(
 
             confirmed: bool | None = None  # decisão do usuário, se foi consultado
             prepared = tools.prepare(name, arguments, context)
+            if (
+                not isinstance(prepared, tools.ToolResult)
+                and name in CREATES_NAMED
+                and request
+                and invented_name(str(arguments.get("caminho", "")), request)
+            ):
+                # Nome tirado do nada: nem chega a pedir confirmação ao usuário.
+                prepared = tools.ToolResult(
+                    False,
+                    "O usuário não disse o nome. Não crie nada: pergunte em uma frase qual nome ele quer"
+                    + (" e o que o arquivo deve conter." if name == "criar_arquivo" else "."),
+                )
             if isinstance(prepared, tools.ToolResult):
                 result = prepared
             else:
