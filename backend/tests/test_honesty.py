@@ -27,6 +27,18 @@ class RetryMessageTest(unittest.TestCase):
         msg = honesty.retry_message("Mova o Cube 2 metros para cima.", answer, attempted=False, acted=False)
         self.assertEqual(msg, honesty.RETRY_HOW_TO)
 
+    def test_false_refusal_when_a_tool_exists(self):
+        # Caso real: a pasta e a ferramenta criar_pasta existiam.
+        answer = ('Desculpe, mas não consigo criar pastas diretamente. Você pode fazer isso manualmente ou me '
+                  'fornecer mais detalhes sobre o que você precisa fazer com a pasta "parquinho da distopia"?')
+        msg = honesty.retry_message("crie uma pasta no parquinho da distopia", answer, attempted=False, acted=False,
+                                    actions=("criar_arquivo", "criar_pasta"))
+        self.assertTrue(msg.startswith("[Aviso do sistema]"))
+        self.assertIn("criar_pasta", msg)
+        # Sem ferramenta de ação oferecida, "não consigo" é a resposta honesta.
+        self.assertIsNone(honesty.retry_message("crie uma pasta Fotos", "Não consigo, senhor: esta conta não tem "
+                                                "essa permissão.", attempted=False, acted=False))
+
     def test_coherent_answers_pass(self):
         cases = [
             # ação feita de verdade
