@@ -75,16 +75,38 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(storage.get_messages(first["id"]), ([], False))
         self.assertFalse(storage.delete_conversation(first["id"], UID))
 
-    def test_context_merges_and_skips_tools(self):
+    def test_context_keeps_tool_calls_and_results(self):
         conv = storage.create_conversation(UID)
         storage.add_message(conv["id"], "user", "pergunta")
+        storage.add_message(conv["id"], "user", "complemento")
         storage.add_message(conv["id"], "assistant", "vou verificar")
-        storage.add_message(conv["id"], "tool", "saida", {"name": "listar_diretorio", "ok": True})
+        storage.add_message(conv["id"], "tool", "saida", {"name": "listar_diretorio", "args": {"caminho": "."}, "ok": True})
+        storage.add_message(conv["id"], "tool", "x" * 2000, {"name": "ler_arquivo", "args": {"caminho": "a"}, "ok": True})
         storage.add_message(conv["id"], "assistant", "pronto")
+        messages = storage.context_messages(conv["id"])
         self.assertEqual(
-            storage.context_messages(conv["id"]),
-            [{"role": "user", "content": "pergunta"}, {"role": "assistant", "content": "vou verificar\npronto"}],
+            [(m["role"], m.get("tool_name"), [c["function"]["name"] for c in m.get("tool_calls", [])]) for m in messages],
+            [
+                ("user", None, []),
+                ("assistant", None, ["listar_diretorio"]),
+                ("tool", "listar_diretorio", []),
+                ("assistant", None, ["ler_arquivo"]),
+                ("tool", "ler_arquivo", []),
+                ("assistant", None, []),
+            ],
         )
+        self.assertEqual(messages[0]["content"], "pergunta\ncomplemento")
+        self.assertEqual(messages[1]["content"], "vou verificar")  # o texto antes da chamada fica junto dela
+        self.assertEqual(messages[1]["tool_calls"][0]["function"]["arguments"], {"caminho": "."})
+        # Resultados antigos entram encurtados para não lotar o contexto.
+        self.assertLessEqual(len(messages[4]["content"]), storage.TOOL_HISTORY_CHARS + 5)
+        self.assertEqual(messages[-1]["content"], "pronto")
+
+    def test_context_never_starts_with_an_orphan_answer(self):
+        conv = storage.create_conversation(UID)
+        storage.add_message(conv["id"], "assistant", "resposta sem pergunta")
+        storage.add_message(conv["id"], "user", "agora sim")
+        self.assertEqual(storage.context_messages(conv["id"]), [{"role": "user", "content": "agora sim"}])
 
 
 class ChatTurnTest(unittest.TestCase):
@@ -110,11 +132,15 @@ class ChatTurnTest(unittest.TestCase):
         self.assertTrue(messages[1]["meta"]["ok"])
         self.assertEqual(messages[2]["content"], "Há notas.txt")
         self.assertIsNone(messages[2]["meta"])
-        # O segundo turno recebeu do banco o histórico do primeiro.
+        # O segundo turno recebeu do banco o histórico do primeiro, com a ferramenta usada.
+        sent = requests[2]["messages"]
         self.assertEqual(
-            [(m["role"], m["content"]) for m in requests[2]["messages"]],
-            [("user", "o que tem na pasta?"), ("assistant", "Há notas.txt"), ("user", "e depois?")],
+            [(m["role"], m["content"]) for m in sent if m["role"] != "tool"],
+            [("user", "o que tem na pasta?"), ("assistant", ""), ("assistant", "Há notas.txt"), ("user", "e depois?")],
         )
+        self.assertEqual(sent[1]["tool_calls"][0]["function"], {"name": "listar_diretorio", "arguments": {"caminho": "."}})
+        self.assertEqual(sent[2]["role"], "tool")
+        self.assertIn("notas.txt", sent[2]["content"])
 
     def test_confirmation_decision_is_recorded(self):
         conv = storage.create_conversation(UID)
@@ -222,6 +248,23 @@ class TextToolCallTest(unittest.TestCase):
         raw = '{"name": "responder", "arguments": {"conteudo": "Listas são mutáveis."}}'
         events, requests = self.run_agent([text_chunks(raw)])
         self.assertEqual([(e["type"], e.get("text")) for e in events], [("token", "Listas são mutáveis."), ("done", None)])
+        self.assertEqual(len(requests), 1)
+
+    def test_call_written_after_a_preamble_is_executed_and_hidden(self):
+        raw = 'Vou listar a pasta, senhor.\n\n{"name": "listar_diretorio", "arguments": {"caminho": "."}}'
+        parts = [raw[i : i + 5] for i in range(0, len(raw), 5)]
+        events, requests = self.run_agent([text_chunks(*parts), text_chunks("Há notas.txt.")])
+        self.assertEqual([e["type"] for e in events if e["type"] != "token"], ["tool_call", "tool_result", "done"])
+        shown = "".join(e["text"] for e in events if e["type"] == "token")
+        self.assertNotIn("{", shown)  # o JSON nunca chegou à tela
+        self.assertTrue(shown.startswith("Vou listar a pasta, senhor."))
+        self.assertTrue(shown.endswith("Há notas.txt."))
+        self.assertEqual(requests[1]["messages"][1]["content"], "Vou listar a pasta, senhor.")
+
+    def test_json_example_after_text_is_still_shown(self):
+        raw = 'Exemplo de configuração:\n{"cor": "vermelho"}\nFim.'
+        events, requests = self.run_agent([text_chunks(*[raw[i : i + 4] for i in range(0, len(raw), 4)])])
+        self.assertEqual("".join(e["text"] for e in events if e["type"] == "token"), raw)
         self.assertEqual(len(requests), 1)
 
     def test_ordinary_text_and_json_answers_pass_through(self):

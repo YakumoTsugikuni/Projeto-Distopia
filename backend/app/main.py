@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, confirmations, documents, ollama_client, storage
+from . import auth, confirmations, documents, mcp_client, ollama_client, storage
 from .chat import run_turn
 from .config import FRONTEND_DIR, settings
 from .ollama_client import OllamaError
@@ -42,9 +42,13 @@ async def lifespan(app: FastAPI):
         app.state.http = client
         # Em segundo plano: o servidor já atende enquanto o modelo carrega.
         warm = asyncio.create_task(_prewarm(client)) if settings.prewarm else None
+        # Servidores MCP também em segundo plano: um servidor lento não atrasa a janela.
+        mcp_start = asyncio.create_task(mcp_client.hub.start())
         yield
         if warm:
             warm.cancel()
+        mcp_start.cancel()
+        await mcp_client.hub.stop()
 
 
 async def _prewarm(client: httpx.AsyncClient) -> None:
@@ -316,6 +320,21 @@ async def confirm(body: ConfirmBody):
 
 def _error(message: str) -> str:
     return json.dumps({"type": "error", "message": message}, ensure_ascii=False) + "\n"
+
+
+# ---------- Servidores MCP externos (só administradores) ----------
+
+
+@app.get("/api/mcp", dependencies=[Depends(auth.require_admin)])
+def mcp_status():
+    return {"config": str(mcp_client.CONFIG_PATH), "servers": mcp_client.hub.status()}
+
+
+@app.post("/api/mcp/reload", dependencies=[Depends(auth.require_admin)])
+async def mcp_reload():
+    """Relê o mcp.json e reconecta, sem reiniciar a Distopia."""
+    await mcp_client.hub.start()
+    return {"config": str(mcp_client.CONFIG_PATH), "servers": mcp_client.hub.status()}
 
 
 # ---------- Documentos (RAG privado de cada conta) ----------

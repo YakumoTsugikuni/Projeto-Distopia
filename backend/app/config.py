@@ -77,9 +77,10 @@ def load_settings() -> Settings:
         data_dir=Path(get("DISTOPIA_DATA_DIR", str(DEFAULT_DATA_DIR))).resolve(),
         ollama_url=get("DISTOPIA_OLLAMA_URL", "http://localhost:11434").rstrip("/"),
         model=get("DISTOPIA_MODEL", "distopia"),
-        # 8192 tokens: um 7B Q4_K_M (~4,7 GB) + cache KV desse tamanho cabe nos
-        # 8 GB da RX 7600 sem transbordar para a RAM.
-        num_ctx=int(get("DISTOPIA_NUM_CTX", "8192")),
+        # 16384 tokens: com OLLAMA_FLASH_ATTENTION=1 e OLLAMA_KV_CACHE_TYPE=q8_0 no
+        # Ollama, o 7B Q4_K_M + esse contexto ocupa ~4,8 GB, 100% nos 8 GB da RX 7600
+        # (medido: 8k = 4,6 GB, 32k = 5,2 GB). Sem essas variáveis, use 8192.
+        num_ctx=int(get("DISTOPIA_NUM_CTX", "16384")),
         temperature=float(get("DISTOPIA_TEMPERATURE", "0.3")),
         # Mantém o modelo carregado na VRAM entre mensagens (evita recarga de ~10 s).
         keep_alive=get("DISTOPIA_KEEP_ALIVE", "30m"),

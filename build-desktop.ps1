@@ -22,6 +22,7 @@ $data += "--add-data=$frontend\assets;frontend\assets"
 & $python -m PyInstaller --noconfirm --clean --onefile --console --name distopia-backend `
     --workpath "$work\work" --distpath "$work\dist" --specpath $work `
     --collect-submodules chromadb --collect-submodules uvicorn --hidden-import anyio._backends._asyncio `
+    --collect-submodules mcp --collect-submodules mcp_types `
     @data (Join-Path $backend "desktop_entry.py")
 if ($LASTEXITCODE) { throw "PyInstaller falhou" }
 

@@ -948,6 +948,12 @@ dialog { overflow-y: auto; }
 .form-actions { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
 .rows + .stack { margin-top: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--c-border); }
 
+/* Servidores MCP: nome em cima, situação (às vezes um erro longo) embaixo. */
+.mcp-row { flex-direction: column; align-items: stretch; gap: 2px; padding-block: var(--s-2); }
+.mcp-row .row-name { flex: none; font-weight: 600; }
+.mcp-row .muted { overflow-wrap: anywhere; }
+.mcp-row.down .row-name { color: var(--c-red-text); }
+
 /* ---------- 14. Telas estreitas: a barra lateral vira gaveta ---------- */
 @media (max-width: 760px) {
   :root { --gutter: 26px; }

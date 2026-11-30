@@ -27,7 +27,10 @@ backend/
       context.py           conta e conversa do turno (ToolContext)
     confirmations.py     pedidos de confirmação pendentes (POST /api/confirm)
     storage.py           contas, conversas e registro de documentos em SQLite (%LOCALAPPDATA%\Distopia\distopia.db)
-    chat.py              um turno: contexto do banco + RAG -> agente -> gravação
+    chat.py              um turno: histórico do banco -> agente -> gravação (e agenda o resumo)
+    memory.py            resumo automático do início de conversas longas
+    mcp_client.py        servidores MCP externos (mcp.json) viram ferramentas da Distopia
+    mcp_server.py        a Distopia como servidor MCP (stdio) para Claude Code, VS Code etc.
     documents.py         upload: arquivo em disco + registro + vetores; remoção; migração dos antigos
     rag/                 embeddings (Ollama), indexação e busca no ChromaDB, sempre filtradas por dono
   tests/
@@ -52,6 +55,32 @@ python -m venv .venv
 ```
 
 Também é preciso o modelo de embeddings do RAG: `ollama pull nomic-embed-text`.
+
+### Ollama: mais contexto na mesma VRAM
+
+O contexto padrão é de 16384 tokens e pressupõe duas variáveis de usuário no Windows (depois,
+feche o Ollama pela bandeja e abra de novo):
+
+```powershell
+[Environment]::SetEnvironmentVariable('OLLAMA_FLASH_ATTENTION', '1', 'User')
+[Environment]::SetEnvironmentVariable('OLLAMA_KV_CACHE_TYPE', 'q8_0', 'User')
+```
+
+Medido na RX 7600, 100% na GPU: 8k = 4,6 GB, 16k = 4,8 GB, 32k = 5,2 GB (antes, sem elas, 8k
+ocupava 5,1 GB). Sem as variáveis, use `DISTOPIA_NUM_CTX=8192`.
+
+A pasta dos modelos é definida nas **configurações do app do Ollama** ("Model location"); a variável
+`OLLAMA_MODELS` é ignorada quando o app está configurado.
+
+## Conversas longas e contexto
+
+- O histórico enviado ao modelo inclui as ferramentas usadas nos turnos anteriores (resultados
+  longos encurtados), para ele não "lembrar" errado o que aconteceu.
+- Quando uma conversa passa de ~60% do orçamento de contexto, o início dela é resumido pelo próprio
+  modelo, em segundo plano, depois da resposta (`memory.py`). Os turnos recentes continuam inteiros
+  e o histórico completo continua visível na interface.
+- A busca nos documentos descarta trechos muito menos relevantes que o melhor, emenda trechos
+  vizinhos do mesmo arquivo e limita o resultado a ~3.000 caracteres.
 
 ## Contas
 
@@ -89,6 +118,52 @@ para ninguém até a migração entregá-los ao administrador.
 Abra http://localhost:8000. Depois de uma resposta, `ollama ps` deve mostrar `100% GPU`.
 
 Testes: `.\.venv\Scripts\python.exe -m unittest discover -s tests -t .`
+
+## MCP (Model Context Protocol)
+
+### Distopia usando servidores MCP (cliente)
+
+Crie `%LOCALAPPDATA%\Distopia\mcp.json` (mesmo formato do Claude Desktop):
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "..."},
+      "tools": ["search_repositories", "get_file_contents"],
+      "auto_approve": ["search_repositories"]
+    },
+    "remoto": {"url": "http://127.0.0.1:9000/mcp"}
+  }
+}
+```
+
+- As ferramentas aparecem para o modelo como `<servidor>__<ferramenta>`, **só para administradores**
+  (na lista e na execução).
+- Toda ferramenta MCP pede confirmação na interface, exceto as listadas em `auto_approve`. As
+  anotações do próprio servidor não dispensam a confirmação.
+- `tools` limita o que é oferecido; no total entram no máximo 16 ferramentas MCP (cada uma custa
+  tokens em toda mensagem).
+- Status e recarga: **Conta → Servidores MCP** (ou `GET /api/mcp` e `POST /api/mcp/reload`). Um
+  servidor que não sobe aparece com o erro e não impede a Distopia de iniciar.
+
+### Outros clientes usando a Distopia (servidor)
+
+A Distopia vira um servidor MCP via **stdio**, preso a uma conta, com três ferramentas de leitura:
+`buscar_documentos`, `listar_documentos` e `perguntar_distopia` (modelo local, sem ferramentas).
+Nada é aberto na rede.
+
+```powershell
+# Claude Code, com o projeto (troque guilherme pela sua conta):
+claude mcp add distopia -- "C:\caminho\Projeto Distopic\backend\.venv\Scripts\python.exe" "C:\caminho\Projeto Distopic\backend\distopia_mcp.py" --usuario guilherme
+# Aplicativo instalado (distopia-backend.exe fica na pasta de instalação, ao lado de Distopia.exe):
+claude mcp add distopia -- "<pasta de instalação>\distopia-backend.exe" mcp --usuario guilherme
+```
+
+Sem `--usuario`, usa o primeiro administrador. Em outros clientes (VS Code, Cursor, Claude Desktop),
+use o mesmo comando e argumentos na configuração de servidores MCP deles.
 
 ## Aplicativo desktop (Tauri)
 

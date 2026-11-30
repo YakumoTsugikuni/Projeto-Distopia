@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 import anyio
 import httpx
 
-from . import agent, storage
+from . import agent, memory, storage
 from .tools.context import ToolContext
 
 log = logging.getLogger("distopia.chat")
@@ -68,3 +68,6 @@ async def run_turn(client: httpx.AsyncClient, conversation_id: str, user: dict) 
             flush(interrupted=not finished)
         except Exception:
             log.exception("Falha ao gravar a resposta da conversa %s", conversation_id)
+        else:
+            if finished:  # conversa longa: resume o início em segundo plano
+                memory.schedule(client, conversation_id)
