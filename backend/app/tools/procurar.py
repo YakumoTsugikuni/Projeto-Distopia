@@ -10,9 +10,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..config import settings
+from . import listar_diretorio
 from .sandbox import ToolError, is_sensitive
 
 MAX_RESULTS = 30
+PREVIEW_ENTRIES = 25  # itens do conteúdo mostrados quando o nome bate exatamente com uma pasta
 MAX_DEPTH = 8
 MAX_DIRS = 20_000  # pastas visitadas por busca
 TIME_LIMIT = 5.0  # segundos
@@ -48,9 +50,11 @@ def search(args: Args, roots: tuple[Path, ...] | None = None) -> tuple[list[tupl
 
     found: list[tuple[bool, Path]] = []
     visited, deadline, partial = 0, time.monotonic() + TIME_LIMIT, False
-    for root in _distinct_roots(roots):
+    for root in _distinct_roots(roots):  # raízes aninhadas já aparecem na varredura da externa
         if not root.is_dir():
             continue
+        if args.tipo != "arquivo" and needle in _norm(root.name):  # a própria pasta liberada ("Desktop")
+            found.append((True, root))
         for current, dirs, files in os.walk(root, onerror=lambda _e: None):
             visited += 1
             if visited > MAX_DIRS or time.monotonic() > deadline:
@@ -89,4 +93,18 @@ def run(args: Args) -> str:
         lines.append(f"[{'PASTA' if is_dir else 'ARQUIVO'}] {path}")
     if len(found) > MAX_RESULTS:
         lines.append(f"... e mais {len(found) - MAX_RESULTS}. Peça um nome mais específico.")
+    is_dir, best = found[0]
+    if is_dir and _norm(best.name) == _norm(args.nome.strip()):
+        # Já traz o começo do conteúdo: o modelo pequeno costuma parar aqui (ou inventar)
+        # em vez de chamar listar_diretorio numa segunda rodada.
+        try:
+            listing = listar_diretorio.run(listar_diretorio.Args(caminho=str(best))).splitlines()
+        except ToolError:
+            listing = []
+        if listing:
+            shown = listing[1 : PREVIEW_ENTRIES + 1]
+            more = len(listing) - 1 - len(shown)
+            lines += ["", f"Conteúdo de {best}:", *shown]
+            if more > 0:
+                lines.append(f"... e mais {more} itens.")
     return "\n".join(lines)

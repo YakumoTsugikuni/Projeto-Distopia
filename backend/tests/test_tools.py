@@ -162,7 +162,7 @@ class ConfirmationFlowTest(unittest.TestCase):
         async def collect():
             events = []
             async with httpx.AsyncClient(transport=httpx.MockTransport(fake_ollama)) as client:
-                async for event in agent.run(client, [{"role": "user", "content": "crie"}], ADMIN_CTX):
+                async for event in agent.run(client, [{"role": "user", "content": f"crie {filename}"}], ADMIN_CTX):
                     events.append(event)
                     if event["type"] == "confirm_request":
                         # Nada foi gravado enquanto o usuário não decide.

@@ -43,6 +43,22 @@ class ProcurarTest(unittest.TestCase):
         self.assertEqual(found, [(True, self.b / "Relatórios")])
         self.assertIn((True, self.a / "frontend"), self.names("frontend"))
 
+    def test_finds_the_allowed_folders_themselves(self):
+        self.assertEqual(self.names("desktop"), [(True, self.b)])
+        self.assertEqual(self.names("desktop", "arquivo"), [])
+
+    def test_exact_folder_comes_with_its_contents(self):
+        import dataclasses
+        from unittest import mock
+
+        fake = dataclasses.replace(procurar.settings, allowed_roots=self.roots)
+        with mock.patch("app.tools.procurar.settings", fake), mock.patch("app.tools.sandbox.settings", fake):
+            out = procurar.run(_args("Desktop", "pasta"))
+            self.assertIn(f"Conteúdo de {self.b}:", out)
+            self.assertIn("[PASTA] Relatórios", out)
+            self.assertNotIn(".env.frontend", out)
+            self.assertNotIn("Conteúdo de", procurar.run(_args("relat")))  # parcial: só caminhos
+
     def test_ignores_case_and_accents(self):
         self.assertEqual(self.names("AREA de trabalho", "pasta"), [(True, self.b / "Relatórios" / "Área de Trabalho")])
 
@@ -73,6 +89,48 @@ class ProcurarTest(unittest.TestCase):
         offered = lambda ctx: [s["function"]["name"] for s in tools.ollama_schemas(ctx)]
         self.assertIn("procurar", offered(ADMIN_CTX))
         self.assertNotIn("procurar", offered(USER_CTX))
+
+
+
+class PlaceholderTest(unittest.TestCase):
+    def test_rejects_example_paths_and_contents(self):
+        from app.tools import criar_arquivo, criar_pasta, describe
+        bad_files = [
+            ("caminho/para/o/arquivo.txt", "oi"),
+            (r"path\to\file.txt", "oi"),
+            ("<nome>.txt", "oi"),
+            ("notas.txt", "Conteúdo do arquivo"),
+            ("notas.txt", "  conteudo  "),
+        ]
+        for caminho, conteudo in bad_files:
+            with self.subTest(caminho=caminho, conteudo=conteudo), self.assertRaises(ToolError):
+                describe(tools.TOOLS["criar_arquivo"], criar_arquivo.Args(caminho=caminho, conteudo=conteudo))
+        with self.assertRaises(ToolError):
+            describe(tools.TOOLS["criar_pasta"], criar_pasta.Args(caminho="caminho/para/nome_da_pasta"))
+
+    def test_real_names_pass(self):
+        from app.tools.sandbox import reject_placeholder
+        for caminho, conteudo in (("notas.txt", "comprar pão"), ("para/fazer.txt", "conteúdo: 3 itens"), ("Caminhos/x.md", "a")):
+            with self.subTest(caminho=caminho):
+                reject_placeholder(caminho, conteudo)
+
+
+class InventedNameTest(unittest.TestCase):
+    def test_names_must_come_from_the_request(self):
+        from app.tools.sandbox import invented_name
+        invented = [("novo_arquivo.txt", "crie um arquivo"), ("nova_pasta", "crie uma pasta"),
+                    ("NovaPasta", "crie uma pasta"), ("", "crie um arquivo"), ("documento.txt", "crie um arquivo")]
+        given = [("notas.txt", "crie um arquivo notas.txt com o texto comprar pão"),
+                 ("C:/Users/x/Desktop/Testes", "crie a pasta Testes no desktop"),
+                 ("soma.py", "crie um script python que soma dois números"),
+                 ("lista_compras.txt", "salve minha lista de compras num arquivo"),
+                 ("Relatório Final.md", "crie relatório final.md")]
+        for path, request in invented:
+            with self.subTest(path=path):
+                self.assertTrue(invented_name(path, request))
+        for path, request in given:
+            with self.subTest(path=path):
+                self.assertFalse(invented_name(path, request))
 
 
 if __name__ == "__main__":

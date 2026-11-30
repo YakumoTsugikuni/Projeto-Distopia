@@ -5,7 +5,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .sandbox import ToolError, resolve_path
+from .sandbox import ToolError, reject_placeholder, resolve_path
 
 
 class Args(BaseModel):
@@ -29,6 +29,7 @@ def _missing_folders(path: Path) -> list[Path]:
 
 
 def _target(args: Args) -> Path:
+    reject_placeholder(args.caminho)
     path = resolve_path(args.caminho)
     if path.is_file():
         raise ToolError(f"Já existe um arquivo com esse nome: {path}")

@@ -6,6 +6,7 @@ de resolvidos `..` e links simbólicos, ficar dentro de uma raiz permitida
 """
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
 
 from ..config import settings
@@ -16,8 +17,61 @@ class ToolError(Exception):
 
 
 # Bloqueados mesmo dentro de uma raiz permitida.
-_DENIED_DIRS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", "appdata", ".git"}
+_DENIED_DIRS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", "appdata", ".git", "$recycle.bin", "system volume information"}
 _DENIED_SUFFIXES = {".pem", ".key", ".pfx", ".p12", ".kdbx"}
+
+
+# O modelo pequeno, quando o pedido não diz nome nem conteúdo, preenche com exemplos de
+# documentação ("caminho/para/o/arquivo.txt", "Conteúdo do arquivo") em vez de perguntar.
+_PLACEHOLDER_PATHS = ("caminho/para", "path/to", "seu/caminho", "nome_do_arquivo", "nome-do-arquivo",
+                      "nome do arquivo", "nome_da_pasta", "nome-da-pasta", "nome da pasta", "seu_arquivo")
+_PLACEHOLDER_CONTENTS = {"conteudo do arquivo", "conteudo", "seu conteudo aqui", "conteudo aqui",
+                         "texto do arquivo", "texto aqui", "content", "file content", "your content here"}
+
+
+def _plain(text: str) -> str:
+    text = unicodedata.normalize("NFD", text)
+    return "".join(c for c in text if unicodedata.category(c) != "Mn").casefold().strip(" .:\n\t\"'")
+
+
+def reject_placeholder(raw_path: str, content: str | None = None) -> None:
+    """Recusa caminho ou conteúdo de exemplo, para o modelo perguntar o que o usuário quer."""
+    path = _plain(raw_path).replace("\\", "/")
+    if "<" in path or ">" in path or any(p in path for p in _PLACEHOLDER_PATHS):
+        raise ToolError(
+            "Esse caminho é um exemplo, não um pedido do usuário. Não crie nada: pergunte a ele o nome "
+            "(e a pasta) que deseja."
+        )
+    if content is not None and _plain(content) in _PLACEHOLDER_CONTENTS:
+        raise ToolError(
+            "Esse conteúdo é um exemplo, não um pedido do usuário. Não crie nada: pergunte a ele o que "
+            "o arquivo deve conter."
+        )
+
+
+# Palavras que não identificam nada: "novo_arquivo.txt" para "crie um arquivo" é nome inventado.
+_GENERIC_NAME_WORDS = {"arquivo", "arquivos", "pasta", "pastas", "novo", "nova", "file", "folder", "new",
+                       "documento", "texto", "txt", "exemplo", "example", "teste", "test", "sem", "titulo"}
+
+
+def invented_name(raw_path: str, request: str) -> bool:
+    """True se o nome do arquivo/pasta a criar não tem nenhuma palavra vinda do pedido do usuário.
+
+    O modelo pode dar um nome razoável ("soma.py" para "um script que soma"), mas não um
+    nome tirado do nada ("nova_pasta" para "crie uma pasta"): aí ele deve perguntar.
+    """
+    name = Path(raw_path.replace("\\", "/")).name
+    plain_request = _plain(request)
+    if not name or _plain(name) in plain_request:
+        return not name
+    stem = name.rsplit(".", 1)[0] if "." in name[1:] else name
+    spaced = "".join(f" {c}" if c.isupper() else c for c in stem)  # NovaPasta -> Nova Pasta
+    words = {w for w in _plain_words(spaced) if len(w) >= 3 and w not in _GENERIC_NAME_WORDS}
+    return not any(w in plain_request for w in words)
+
+
+def _plain_words(text: str) -> list[str]:
+    return [w for w in "".join(c if c.isalnum() else " " for c in _plain(text)).split() if w]
 
 
 def is_sensitive(relative: Path) -> bool:

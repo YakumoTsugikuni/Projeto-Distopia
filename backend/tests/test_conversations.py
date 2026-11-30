@@ -144,7 +144,7 @@ class ChatTurnTest(unittest.TestCase):
 
     def test_confirmation_decision_is_recorded(self):
         conv = storage.create_conversation(UID)
-        storage.add_message(conv["id"], "user", "crie")
+        storage.add_message(conv["id"], "user", "crie persistido.txt")
         transport, _ = fake_ollama(
             [tool_chunk("criar_arquivo", {"caminho": "persistido.txt", "conteudo": "x"}), text_chunks("feito")]
         )
