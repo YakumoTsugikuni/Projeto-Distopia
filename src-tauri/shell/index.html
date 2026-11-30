@@ -33,17 +33,25 @@
     /* trilho de varredura enquanto o backend sobe */
     .track { width: 180px; height: 2px; background: linear-gradient(90deg, transparent, var(--c-red-hi), transparent) no-repeat, var(--c-border); background-size: 40% 100%, 100% 100%; animation: scan 1.2s cubic-bezier(0.7, 0, 0.2, 1) infinite; }
     #status.error + .track { display: none; }
+    #help { margin: 4px 0 0; max-width: 460px; font-size: 0.8125rem; line-height: 1.7; color: var(--c-muted); user-select: text; }
+    #help code { font-family: var(--f-mono); font-size: 0.75rem; color: var(--c-text); }
     @keyframes blink { 50% { opacity: 0.25; } }
     @keyframes scan { from { background-position: -100% 0, 0 0; } to { background-position: 200% 0, 0 0; } }
     @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
     @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
   </style>
   <script>
-    // Chamado pelo aplicativo (Rust) se o backend não subir.
+    // Chamadas pelo aplicativo (Rust), que não inicia o servidor: só espera por ele.
     function showError(message) {
       const status = document.getElementById("status");
       status.className = "error";
       status.textContent = message;
+    }
+    function showWaiting(url) {
+      document.getElementById("status").innerHTML = '<span class="dot"></span>Aguardando o servidor…';
+      const help = document.getElementById("help");
+      help.querySelector("code").textContent = url;
+      help.hidden = false;
     }
   </script>
 </head>
@@ -51,8 +59,13 @@
   <main>
     <img src="logo.png" alt="" width="112" height="112">
     <h1>DISTOPIA</h1>
-    <p id="status"><span class="dot"></span>Iniciando sistemas…</p>
+    <p id="status"><span class="dot"></span>Conectando…</p>
     <div class="track" aria-hidden="true"></div>
+    <p id="help" hidden>
+      O servidor não respondeu em <code></code>.<br>
+      Inicie-o (<code class="cmd">python -m app</code> em backend, ou pela tarefa de login)
+      e esta janela conecta sozinha.
+    </p>
   </main>
 </body>
 </html>

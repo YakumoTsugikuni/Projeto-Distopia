@@ -1,37 +1,13 @@
 # Gera o instalador do aplicativo desktop da Distopia.
-#   1. Empacota o backend Python (com o frontend embutido) em um único .exe.
-#   2. Entrega esse .exe ao Tauri como sidecar e gera o instalador NSIS.
-# Requisitos: Rust, Microsoft C++ Build Tools, Node.js e a .venv do backend.
+# O aplicativo é só uma janela que acessa o servidor da Distopia (ele não inclui
+# nem inicia o backend). Para o servidor subir sozinho no login: servidor-no-login.ps1.
+# Requisitos: Rust, Microsoft C++ Build Tools e Node.js.
 $ErrorActionPreference = "Stop"
 
-$root     = $PSScriptRoot
-$backend  = Join-Path $root "backend"
-$frontend = Join-Path $root "frontend"
-$python   = Join-Path $backend ".venv\Scripts\python.exe"
-# Arquivos temporários de compilação ficam fora do projeto (que está no OneDrive).
-$work     = Join-Path $env:LOCALAPPDATA "Distopia\build\pyinstaller"
+$root = $PSScriptRoot
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
 
-Write-Host "== 1/3 Dependências de empacotamento ==" -ForegroundColor Cyan
-& $python -m pip install -q -r (Join-Path $backend "requirements.txt") -r (Join-Path $backend "requirements-dev.txt")
-if ($LASTEXITCODE) { throw "pip falhou" }
-
-Write-Host "== 2/3 Backend -> distopia-backend.exe ==" -ForegroundColor Cyan
-$data = @("index.html", "style.css", "app.js", "favicon.ico") | ForEach-Object { "--add-data=$frontend\$_;frontend" }
-$data += "--add-data=$frontend\assets;frontend\assets"
-& $python -m PyInstaller --noconfirm --clean --onefile --console --name distopia-backend `
-    --workpath "$work\work" --distpath "$work\dist" --specpath $work `
-    --collect-submodules chromadb --collect-submodules uvicorn --hidden-import anyio._backends._asyncio `
-    --collect-submodules mcp --collect-submodules mcp_types `
-    @data (Join-Path $backend "desktop_entry.py")
-if ($LASTEXITCODE) { throw "PyInstaller falhou" }
-
-# O Tauri exige o sufixo da plataforma no nome do sidecar.
-$binaries = Join-Path $root "src-tauri\binaries"
-New-Item -ItemType Directory -Force $binaries | Out-Null
-Copy-Item "$work\dist\distopia-backend.exe" (Join-Path $binaries "distopia-backend-x86_64-pc-windows-msvc.exe") -Force
-
-Write-Host "== 3/3 Instalador (Tauri) ==" -ForegroundColor Cyan
+Write-Host "== Instalador (Tauri) ==" -ForegroundColor Cyan
 Push-Location $root
 try {
     npx --yes "@tauri-apps/cli@2" build

@@ -120,6 +120,22 @@ Abra http://localhost:8000. Depois de uma resposta, `ollama ps` deve mostrar `10
 
 Testes: `.\.venv\Scripts\python.exe -m unittest discover -s tests -t .`
 
+### Avaliação com o modelo de verdade
+
+Os testes acima não usam o Ollama. Para medir o comportamento real da Distopia (chama a ferramenta
+certa? pede autorização? inventa nome, caminho ou número? diz que fez sem ter feito?), rode a bateria
+de casos em `evals/`. Ela usa pastas e dados falsos e temporários, nunca os seus:
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.run              # uma volta, ~1 min
+.\.venv\Scripts\python.exe -m evals.run -n 3 -v      # 3 voltas, mostra chamadas e respostas
+.\.venv\Scripts\python.exe -m evals.run --blender    # inclui o Blender (aberto, add-on MCP ligado)
+.\.venv\Scripts\python.exe -m evals.run --base qwen3:8b   # mesmo Modelfile sobre outro modelo base
+```
+
+Rode depois de mudar o Modelfile, o prompt ou trocar de modelo, e compare a nota. As travas do
+backend contra resposta desonesta ficam em `app/honesty.py` e `app/tools/intent.py`.
+
 ## MCP (Model Context Protocol)
 
 ### Distopia usando servidores MCP (cliente)
@@ -159,43 +175,75 @@ Nada é aberto na rede.
 ```powershell
 # Claude Code, com o projeto (troque guilherme pela sua conta):
 claude mcp add distopia -- "C:\caminho\Projeto Distopic\backend\.venv\Scripts\python.exe" "C:\caminho\Projeto Distopic\backend\distopia_mcp.py" --usuario guilherme
-# Aplicativo instalado (distopia-backend.exe fica na pasta de instalação, ao lado de Distopia.exe):
-claude mcp add distopia -- "<pasta de instalação>\distopia-backend.exe" mcp --usuario guilherme
 ```
 
 Sem `--usuario`, usa o primeiro administrador. Em outros clientes (VS Code, Cursor, Claude Desktop),
 use o mesmo comando e argumentos na configuração de servidores MCP deles.
 
-## Aplicativo desktop (Tauri)
+## Terminal (CLI)
 
-Requer Rust e Microsoft C++ Build Tools. Dentro de `src-tauri/`:
+`distopia` conversa com a Distopia pelo terminal. Ele é um cliente do servidor, como o aplicativo
+desktop: usa as mesmas contas, conversas, ferramentas e pedidos de autorização. O servidor precisa
+estar rodando.
+
+Uma vez só (em `backend/`), gere o `distopia.exe` na raiz do projeto; rode de novo se mover o projeto
+ou recriar o `.venv`:
 
 ```powershell
-cargo run
+.\.venv\Scripts\python.exe instalar_cli.py
 ```
 
-- A janela inicia o backend sozinha (não rode `python -m app` ao mesmo tempo: a porta 8000 fica ocupada)
-  e o encerra ao fechar.
-- Pede a senha a cada abertura, como no navegador. No primeiro acesso (sem senha definida) a tela de
-  entrada pede para criar a senha; isso só é possível a partir do próprio PC, nunca pela rede ou túnel.
-- Log do backend: `%LOCALAPPDATA%\Distopia\backend.log`.
-- Os arquivos de compilação ficam em `%LOCALAPPDATA%\Distopia\build` (fora do OneDrive); o caminho está
-  em `src-tauri/.cargo/config.toml`.
-- `cargo run` usa o backend e a `.venv` desta pasta do projeto.
+Com a raiz do projeto no PATH do usuário, funciona de qualquer pasta:
 
-### Instalador
+```powershell
+distopia                          # conversa interativa (/ajuda mostra os comandos)
+distopia "o que tem no desktop?"  # uma pergunta só
+distopia --servidor http://cagatronco2000   # outro servidor (ou a variável DISTOPIA_SERVER_URL)
+```
 
-Na raiz do projeto:
+Na primeira vez pede usuário e senha. Depois a sessão fica salva em
+`%LOCALAPPDATA%\Distopia\cli-sessao.json` (só o cookie, nunca a senha) até o servidor reiniciar ou você
+usar `/logout`. Ações que alteram algo pedem `autorizar? [s/N]` no próprio terminal. Ctrl+C interrompe
+uma resposta; no prompt, só fecha com um segundo Ctrl+C (ou `/sair`). É um `.exe`, e não um `.cmd`,
+porque arquivo em lotes pergunta "Deseja finalizar o arquivo em lotes?" a cada Ctrl+C.
+
+## Aplicativo desktop (Tauri)
+
+O aplicativo é só uma **janela para o servidor da Distopia**: ele não inclui nem inicia o backend.
+Abre, espera o servidor responder (mostrando "Aguardando o servidor…" enquanto isso) e carrega a
+interface. Há um servidor só, o deste projeto, com o `backend\.env`.
+
+### Servidor sempre de pé
+
+Para o servidor subir sozinho, sem janela, sempre que você entrar no Windows (na raiz do projeto):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File servidor-no-login.ps1
+```
+
+Cria a tarefa agendada "Distopia - servidor" (com a sua conta, sem administrador) e já a inicia.
+Log: `%LOCALAPPDATA%\Distopia\servidor.log`. Para remover: o mesmo comando com `-Remover`. Sem a
+tarefa, basta `.\.venv\Scripts\python.exe -m app` em `backend`.
+
+### Endereço do servidor
+
+Padrão: `http://127.0.0.1:8000` (ou a porta de `DISTOPIA_PORT`). Para usar outro servidor (pelo Caddy,
+ou outro PC), defina a variável de usuário `DISTOPIA_SERVER_URL`, por exemplo
+`[Environment]::SetEnvironmentVariable('DISTOPIA_SERVER_URL', 'https://distopia.exemplo', 'User')`.
+
+### Compilar e instalar
+
+Requer Rust e Microsoft C++ Build Tools. Para testar, dentro de `src-tauri/`: `cargo run`. Para o
+instalador, na raiz do projeto:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build-desktop.ps1
 ```
 
-Gera o instalador em `%LOCALAPPDATA%\Distopia\build\release\bundle\nsis\`. O aplicativo instalado é
-independente da pasta do projeto e guarda a configuração (incluindo a senha, criada no primeiro
-acesso) em `%LOCALAPPDATA%\Distopia\.env` — ele **não** lê o `backend\.env`. A pasta de trabalho
-padrão dele é `%USERPROFILE%\Distopia`. Para trocar a senha depois:
-`distopia-backend.exe set-password` na pasta de instalação.
+Gera o instalador em `%LOCALAPPDATA%\Distopia\build\release\bundle\nsis\`. Como o aplicativo não traz o
+backend, mudanças no código do servidor **não** exigem gerar o instalador de novo: basta reiniciar o
+servidor. Os arquivos de compilação ficam em `%LOCALAPPDATA%\Distopia\build` (ver
+`src-tauri/.cargo/config.toml`).
 
 ## Acesso remoto
 

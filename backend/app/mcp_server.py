@@ -2,7 +2,7 @@
 Cursor…) consultam a Biblioteca de uma conta e conversam com o modelo local.
 
     python -m app mcp --usuario guilherme
-    distopia-backend.exe mcp --usuario guilherme      (aplicativo instalado)
+    python distopia_mcp.py --usuario guilherme        (o que os clientes MCP configuram)
 
 Segurança:
   - Só stdio: o cliente inicia este processo no próprio PC. Nada é aberto na
