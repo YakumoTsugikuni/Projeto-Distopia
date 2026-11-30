@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from . import confirmations, tools
+from . import confirmations, honesty, tools
 from .config import settings
 from .ollama_client import chat_stream
 from .tools import intent
@@ -149,16 +149,37 @@ def _parse_text_tool_calls(content: str) -> list[dict]:
     return calls
 
 
+# Outra forma de chamada escrita como texto: `ler_arquivo {"caminho": "..."}`.
+_NAMED_CALL = re.compile(r"^\s*`*(\w+)`*\s*(\{.*\})\s*`*\s*$", re.DOTALL)
+
+
+def _parse_named_call(content: str) -> list[dict]:
+    m = _NAMED_CALL.match(content)
+    if not m or m.group(1) not in tools.TOOLS:
+        return []
+    try:
+        arguments = json.loads(m.group(2))
+    except ValueError:
+        return []
+    return [{"function": {"name": m.group(1), "arguments": arguments}}] if isinstance(arguments, dict) else []
+
+
 async def _no_chunks() -> AsyncIterator[dict]:
     return
     yield  # pragma: no cover - faz desta função um gerador assíncrono vazio
 
 
-def _forced_call(messages: list[dict], schemas: list[dict]) -> list[dict] | None:
-    offered = {s["function"]["name"] for s in schemas}
-    if "listar_diretorio" not in offered or not messages or messages[-1]["role"] != "user":
+def _forced_call(messages: list[dict], schemas: list[dict], context: ToolContext) -> list[dict] | None:
+    """Pedidos inequívocos que o backend atende sem esperar o modelo decidir (ver tools/intent.py)."""
+    if not messages or messages[-1]["role"] != "user":
         return None
-    call = intent.listing_call(messages[-1]["content"])
+    offered = {s["function"]["name"] for s in schemas}
+    text = messages[-1]["content"]
+    call = None
+    if "listar_diretorio" in offered:
+        call = intent.listing_call(text)
+    if call is None and "buscar_documentos" in offered:
+        call = intent.document_call(text, context.document_names)
     return [call] if call else None
 
 
@@ -166,7 +187,8 @@ async def run(
     client: httpx.AsyncClient, history: list[dict], context: ToolContext | None = None
 ) -> AsyncIterator[dict]:
     """Produz eventos para o frontend:
-    token, tool_call, confirm_request, tool_result, truncated, done, error.
+    token, retract (descarta o texto desde a última ferramenta), tool_call, confirm_request,
+    tool_result, truncated, done, error.
 
     `context` diz de quem é o turno. Sem ele nenhuma ferramenta é oferecida nem executada.
     """
@@ -175,8 +197,13 @@ async def run(
     # O modelo só fica sabendo das ferramentas que esta conta pode usar; a
     # permissão é conferida de novo na execução (tools.prepare / tools.run).
     schemas = tools.ollama_schemas(context)
-    forced = _forced_call(messages, schemas)
+    forced = _forced_call(messages, schemas, context)
     request = messages[-1]["content"] if messages and messages[-1]["role"] == "user" else ""
+    # Para as travas de honestidade (honesty.py): há ferramenta de ação? alguma foi tentada? deu certo?
+    offers_action = any(
+        (tool := tools.TOOLS.get(s["function"]["name"])) is not None and tool.needs_confirmation for s in schemas
+    )
+    attempted = acted = retried = False
 
     for _ in range(MAX_STEPS):
         content = ""
@@ -184,7 +211,7 @@ async def run(
         truncated = False
         streaming: bool | None = None  # None = ainda não decidido
         stream = _TextStream()
-        if forced:  # pedido de listagem inequívoco: o backend chama, o modelo só responde
+        if forced:  # pedido inequívoco (listar pasta, perguntar a um documento): o backend chama, o modelo só responde
             calls, forced = forced, None
         async for chunk in (_no_chunks() if calls else chat_stream(client, messages, schemas)):
             message = chunk.get("message") or {}
@@ -216,7 +243,23 @@ async def run(
             else:  # resposta embrulhada em ferramenta inventada, ou texto que só parecia JSON
                 yield {"type": "token", "text": _unwrap_invented_tool(content) or content}
 
+        if not calls and streaming and (named := _parse_named_call(content)):
+            # Já foi para a tela como texto: retira e executa como a chamada que é.
+            yield {"type": "retract"}
+            calls, content = named, ""
+
         if not calls:
+            nudge = None
+            if not retried and offers_action and not truncated:
+                nudge = honesty.retry_message(request, content, attempted=attempted, acted=acted)
+            if nudge:
+                # Resposta incoerente com o que aconteceu ("fiz" sem ter feito, ou ensinou em vez
+                # de executar): sai da tela, não é gravada, e o modelo responde de novo uma vez.
+                retried = True
+                yield {"type": "retract"}
+                messages.append({"role": "assistant", "content": content})
+                messages.append({"role": "user", "content": nudge})
+                continue
             if truncated:  # bateu no teto de tokens (num_predict)
                 yield {"type": "truncated"}
             yield {"type": "done"}
@@ -273,6 +316,9 @@ async def run(
                 if result is None:
                     result = await tools.run(tool, args, context, approved=approved)
 
+            if (tool_def := tools.TOOLS.get(name)) is not None and tool_def.needs_confirmation:
+                attempted = True
+                acted = acted or result.ok
             event = {"type": "tool_result", "name": name, "ok": result.ok, "output": result.output}
             if confirmed is not None:
                 event["confirmed"] = confirmed

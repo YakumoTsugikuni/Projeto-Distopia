@@ -120,6 +120,22 @@ Abra http://localhost:8000. Depois de uma resposta, `ollama ps` deve mostrar `10
 
 Testes: `.\.venv\Scripts\python.exe -m unittest discover -s tests -t .`
 
+### Avaliação com o modelo de verdade
+
+Os testes acima não usam o Ollama. Para medir o comportamento real da Distopia (chama a ferramenta
+certa? pede autorização? inventa nome, caminho ou número? diz que fez sem ter feito?), rode a bateria
+de casos em `evals/`. Ela usa pastas e dados falsos e temporários, nunca os seus:
+
+```powershell
+.\.venv\Scripts\python.exe -m evals.run              # uma volta, ~1 min
+.\.venv\Scripts\python.exe -m evals.run -n 3 -v      # 3 voltas, mostra chamadas e respostas
+.\.venv\Scripts\python.exe -m evals.run --blender    # inclui o Blender (aberto, add-on MCP ligado)
+.\.venv\Scripts\python.exe -m evals.run --base qwen3:8b   # mesmo Modelfile sobre outro modelo base
+```
+
+Rode depois de mudar o Modelfile, o prompt ou trocar de modelo, e compare a nota. As travas do
+backend contra resposta desonesta ficam em `app/honesty.py` e `app/tools/intent.py`.
+
 ## MCP (Model Context Protocol)
 
 ### Distopia usando servidores MCP (cliente)

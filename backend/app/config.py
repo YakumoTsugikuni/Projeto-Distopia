@@ -51,6 +51,7 @@ class Settings:
     keep_alive: str
     num_predict: int
     prewarm: bool
+    think: bool | None
 
 
 def load_settings() -> Settings:
@@ -89,7 +90,17 @@ def load_settings() -> Settings:
         num_predict=int(get("DISTOPIA_NUM_PREDICT", "1024")),
         # Carrega o modelo na VRAM ao iniciar, para a 1ª resposta não esperar a carga.
         prewarm=get("DISTOPIA_PREWARM", "1").lower() not in ("0", "false", "no"),
+        # "Modo pensamento" de modelos que o têm (qwen3…): vazio = padrão do modelo e nada é
+        # enviado (o qwen2.5 não aceita o campo); 0 = desligado (mais rápido); 1 = ligado.
+        think=_optional_bool(get("DISTOPIA_THINK", "")),
     )
+
+
+def _optional_bool(raw: str) -> bool | None:
+    raw = raw.strip().lower()
+    if not raw:
+        return None
+    return raw not in ("0", "false", "no")
 
 
 settings = load_settings()

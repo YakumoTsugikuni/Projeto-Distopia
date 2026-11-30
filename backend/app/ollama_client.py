@@ -47,6 +47,8 @@ async def chat_stream(
             "num_predict": settings.num_predict,
         },
     }
+    if settings.think is not None:
+        payload["think"] = settings.think
     async with client.stream("POST", f"{settings.ollama_url}/api/chat", json=payload) as response:
         if response.status_code != 200:
             body = (await response.aread()).decode("utf-8", "replace")[:300]

@@ -1295,6 +1295,18 @@ async function sendMessage(text, controller) {
     } else if (event.type === "token") {
       pending += event.text;
       if (!frame) frame = requestAnimationFrame(flush);
+    } else if (event.type === "retract") {
+      // O servidor descartou o texto em andamento (resposta incoerente com o que foi feito).
+      cancelAnimationFrame(frame);
+      frame = 0;
+      pending = "";
+      raw = "";
+      if (bubble) {
+        bubble.querySelector(".md").replaceChildren();
+        bubble.classList.remove("streaming");
+        bubble.classList.add("pending");
+      }
+      setPhase("thinking");
     } else if (event.type === "tool_call") {
       flush();
       dropEmptyBubble(); // o texto após a ferramenta vai em um balão novo

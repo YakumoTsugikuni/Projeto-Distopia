@@ -1,0 +1,88 @@
+"""Travas de honestidade sobre ações: o modelo não pode dizer que fez o que não fez.
+
+O qwen2.5-coder:7b, às vezes, (1) responde "Material vermelho aplicado" sem ter chamado
+ferramenta nenhuma, (2) diz que criou algo que o usuário recusou, ou (3) recebe uma ordem
+("mova o cubo") e ensina a fazer à mão em vez de executar. Regra no prompt não basta: aqui o
+backend confere a resposta final contra o que de fato aconteceu no turno e, se não bate, pede
+UMA nova resposta ao modelo (o texto errado é retirado da tela e não é gravado).
+
+Só vale para pedidos de ação ou turnos em que uma ação foi tentada: perguntas comuns não passam
+por aqui. As ações continuam pedindo a autorização do usuário como sempre.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+
+# Verbo de ação no começo do pedido ("crie…", "por favor, mova…", "pode apagar…").
+_ORDER = re.compile(
+    r"^\W*(por favor\W+)?((voce )?(pode|poderia|consegue)\s+)?"
+    r"(mov[ae]r?|renome(ie|ia|ar)|apag(ue|a|ar)|exclu(a|i|ir)|delet(e|a|ar)|apli(que|ca|car)|cri(e|a|ar)"
+    r"|adicion(e|a|ar)|coloqu?(e|a|ar)|salv(e|a|ar)|gir(e|a|ar)|duplique|duplicar|alter(e|a|ar)|mud(e|a|ar)"
+    r"|troqu?(e|a|ar)|agend(e|a|ar)|marqu?(e|a|ar)|remov(a|e|er)|escal(e|a|ar)|redimension\w+|pint(e|a|ar))\b"
+)
+# Pedidos de código para o usuário copiar não são ordens para executar no PC.
+_CODE_REQUEST = re.compile(r"\b(funcao|classe|codigo|script|programa|exemplo|algoritmo|regex|query|sql|metodo)\b")
+
+_CLAIM = re.compile(
+    r"\b(criei|apliquei|renomeei|movi|apaguei|exclui|adicionei|salvei|gravei|alterei|agendei|coloquei"
+    r"|executei|removi|mudei|troquei|girei|pintei|duplique"
+    r"|(criad|aplicad|renomead|movid|apagad|excluid|adicionad|agendad|salv|gravad|alterad|removid"
+    r"|colocad|mudad|trocad|girad|pintad|duplicad)(o|a|os|as)"
+    r"|com sucesso)\b",
+)
+_NEGATION = re.compile(r"\b(nao|recus\w*|negou|negad\w*|cancel\w*|sem autoriza\w*|falh\w*|erro)\b")
+# "Explicou em vez de fazer": instruções para o usuário executar à mão.
+_HOW_TO = re.compile(
+    r"\b(manualmente|para executar (este|esse|o) (script|codigo)|execute (este|esse|o) (script|codigo)"
+    r"|cole (este|esse|o) codigo|voce (precisa|precisara|pode) (ajustar|selecionar|abrir|ir|usar|mover|aplicar|criar))\b"
+)
+
+RETRY_DONE = (
+    "[Aviso do sistema] A ação NÃO foi concluída: o usuário recusou ou a ferramenta deu erro. Responda em uma "
+    "frase dizendo isso, sem afirmar que fez."
+)
+RETRY_NOT_CALLED = (
+    "[Aviso do sistema] Você afirmou ter feito algo, mas nenhuma ferramenta foi executada neste turno. Se o "
+    "usuário pediu essa ação, chame agora a ferramenta que a executa (a interface pede a autorização dele). "
+    "Se nenhuma ferramenta oferecida faz isso, diga em uma frase que não consegue."
+)
+RETRY_HOW_TO = (
+    "[Aviso do sistema] O usuário pediu para FAZER, não para explicar como fazer. Chame agora a ferramenta "
+    "que executa isso (a interface pede a autorização dele). Se nenhuma ferramenta oferecida faz isso, diga "
+    "em uma frase que não consegue."
+)
+
+
+def _plain(text: str) -> str:
+    text = unicodedata.normalize("NFD", text)
+    return "".join(c for c in text if unicodedata.category(c) != "Mn").casefold()
+
+
+def is_order(request: str) -> bool:
+    text = _plain(request)
+    return bool(_ORDER.search(text)) and not _CODE_REQUEST.search(text)
+
+
+def claims_done(answer: str) -> bool:
+    """Afirma ter concluído uma ação? Pergunta de volta ("…a pasta a ser criada?") não conta."""
+    text = _plain(answer).strip()
+    if text.endswith("?"):
+        return False
+    return bool(_CLAIM.search(text)) and not _NEGATION.search(text)
+
+
+def retry_message(request: str, answer: str, *, attempted: bool, acted: bool) -> str | None:
+    """Mensagem para pedir outra resposta ao modelo, ou None se a resposta é coerente.
+
+    attempted: alguma ferramenta de ação (escrita/execução) foi chamada neste turno.
+    acted: alguma delas terminou com sucesso.
+    """
+    if acted:
+        return None
+    order = is_order(request)
+    if claims_done(answer) and (attempted or order):
+        return RETRY_DONE if attempted else RETRY_NOT_CALLED
+    if order and not attempted and _HOW_TO.search(_plain(answer)) and not answer.rstrip().endswith("?"):
+        return RETRY_HOW_TO
+    return None

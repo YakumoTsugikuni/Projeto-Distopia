@@ -40,6 +40,35 @@ def _target(text: str, roots: tuple[Path, ...]) -> str | None:
     return None
 
 
+# Pergunta que cita um documento enviado ("segundo o manual…", "no pdf que mandei…").
+_DOC_REF = re.compile(
+    r"\b(segundo|conforme|de acordo com|no|na|do|da|pelo|pela|nos|nas|diz|dizem|fala)\s+(o |a |os |as |meu |minha )?"
+    r"(manual|documento|documentos|doc|pdf|apostila|contrato|relatorio|arquivo que (enviei|mandei))\b"
+)
+# Pedidos de mexer em algo não são perguntas sobre documentos.
+_CHANGE = re.compile(r"\b(cri\w*|apag\w*|delet\w*|exclu\w*|remov\w*|mov\w*|renome\w*|salv\w*|escrev\w*)\b")
+_GENERIC_DOC_WORDS = {"documento", "arquivo", "teste", "final", "novo", "nova", "versao", "copia", "anexo", "scan"}
+
+
+def _doc_words(name: str) -> set[str]:
+    stem = _norm(Path(name).stem)
+    return {w for w in re.split(r"[^\w]+|_", stem) if len(w) >= 4 and not w.isdigit() and w not in _GENERIC_DOC_WORDS}
+
+
+def document_call(text: str, names: tuple[str, ...]) -> dict | None:
+    """buscar_documentos feita pelo backend quando a pergunta cita um documento enviado.
+
+    Sem isso o modelo às vezes responde "o manual não tem essa informação" sem ter aberto o manual.
+    """
+    norm = _norm(text)
+    if not names or len(norm) > 300 or _CHANGE.search(norm):
+        return None
+    words = set(re.findall(r"\w+", norm))
+    if not _DOC_REF.search(norm) and not any(_doc_words(name) & words for name in names):
+        return None
+    return {"function": {"name": "buscar_documentos", "arguments": {"consulta": text.strip()[:500]}}}
+
+
 def listing_call(text: str, roots: tuple[Path, ...] | None = None) -> dict | None:
     """Chamada no formato do Ollama ({"function": {...}}) ou None se o pedido não é inequívoco."""
     roots = settings.allowed_roots if roots is None else roots

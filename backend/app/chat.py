@@ -49,6 +49,8 @@ async def run_turn(client: httpx.AsyncClient, conversation_id: str, user: dict) 
             kind = event["type"]
             if kind == "token":
                 segment += event["text"]
+            elif kind == "retract":  # resposta descartada pelas travas de honestidade: não grava
+                segment = ""
             elif kind == "tool_call":
                 await anyio.to_thread.run_sync(flush, False)
                 call = event
