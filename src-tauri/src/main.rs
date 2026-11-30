@@ -1,37 +1,29 @@
-//! Casca desktop da Distopia.
+//! Casca desktop da Distopia: uma janela que acessa o servidor da Distopia.
 //!
-//! Abre uma janela com a tela de carregamento, inicia o backend Python como
-//! processo filho e, quando ele responde, navega para a interface servida por
-//! ele em http://127.0.0.1. O backend continua sendo a única fonte da interface.
+//! O aplicativo NÃO inicia o backend. Ele mostra a tela local de carregamento,
+//! espera o servidor responder e navega para a interface servida por ele. Assim
+//! há um servidor só (o do projeto, com o backend/.env), que pode ser iniciado no
+//! login do Windows (servidor-no-login.ps1) ou à mão com `python -m app`.
+//!
+//! Endereço: DISTOPIA_SERVER_URL (ex.: https://distopia.minharede.local) ou, sem
+//! ela, http://127.0.0.1:<DISTOPIA_PORT ou 8000>.
 
 // Sem janela de console nas versões de release.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::fs::{self, File};
-use std::net::{SocketAddr, TcpStream};
-use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use tauri::{AppHandle, Manager, RunEvent, WebviewWindow};
+use tauri::{Manager, Url, WebviewWindow};
 
 const DEFAULT_PORT: u16 = 8000;
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// Processo do backend, para encerrá-lo junto com o aplicativo.
-struct Backend(Mutex<Option<Child>>);
+const RETRY_EVERY: Duration = Duration::from_secs(2);
 
 fn main() {
-    let port = std::env::var("DISTOPIA_PORT")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(DEFAULT_PORT);
+    let server = server_url();
 
-    let app = tauri::Builder::default()
+    tauri::Builder::default()
         // Abrir o aplicativo de novo apenas traz a janela existente para a frente.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
@@ -39,145 +31,69 @@ fn main() {
                 let _ = window.set_focus();
             }
         }))
-        .manage(Backend(Mutex::new(None)))
         .setup(move |app| {
             let window = app
                 .get_webview_window("main")
                 .expect("janela principal ausente");
-            let handle = app.handle().clone();
-            thread::spawn(move || start_backend(handle, window, port));
+            thread::spawn(move || connect(window, server));
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .run(tauri::generate_context!())
         .expect("falha ao iniciar o Distopia");
+}
 
-    app.run(|handle, event| {
-        if let RunEvent::Exit = event {
-            if let Some(mut child) = handle.state::<Backend>().0.lock().unwrap().take() {
-                let _ = child.kill();
-            }
-        }
+fn server_url() -> Result<Url, String> {
+    let raw = std::env::var("DISTOPIA_SERVER_URL").unwrap_or_else(|_| {
+        let port = std::env::var("DISTOPIA_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(DEFAULT_PORT);
+        format!("http://127.0.0.1:{port}/")
     });
-}
-
-/// Inicia o backend, espera a porta responder e leva a janela para a interface.
-#[allow(unused_mut)]
-fn start_backend(app: AppHandle, mut window: WebviewWindow, port: u16) {
-    let address = SocketAddr::from(([127, 0, 0, 1], port));
-    let reachable = || TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok();
-
-    if reachable() {
-        return fail(
-            &window,
-            format!(
-                "A porta {port} já está em uso. Feche o servidor da Distopia que está aberto \
-                 em outro terminal (ou outro programa nessa porta) e abra o aplicativo de novo."
-            ),
-        );
+    let url = Url::parse(raw.trim()).map_err(|error| format!("DISTOPIA_SERVER_URL inválida ({raw}): {error}"))?;
+    match url.scheme() {
+        "http" | "https" if url.host_str().is_some() => Ok(url),
+        _ => Err(format!("DISTOPIA_SERVER_URL deve ser um endereço http(s): {raw}")),
     }
-
-    match spawn_backend(port) {
-        Ok(child) => *app.state::<Backend>().0.lock().unwrap() = Some(child),
-        Err(error) => return fail(&window, format!("Não foi possível iniciar o backend: {error}")),
-    }
-
-    let deadline = Instant::now() + STARTUP_TIMEOUT;
-    while Instant::now() < deadline {
-        if reachable() {
-            // A interface pede a senha (ou a criação dela, no primeiro acesso).
-            let url = format!("http://127.0.0.1:{port}/");
-            if let Err(error) = window.navigate(url.parse().expect("URL local válida")) {
-                fail(&window, format!("Falha ao abrir a interface: {error}"));
-            }
-            return;
-        }
-        let exited = {
-            let backend = app.state::<Backend>();
-            let mut guard = backend.0.lock().unwrap();
-            matches!(guard.as_mut().map(|child| child.try_wait()), Some(Ok(Some(_))))
-        };
-        if exited {
-            return fail(
-                &window,
-                format!(
-                    "O backend encerrou ao iniciar. Veja o motivo em {}",
-                    log_path().display()
-                ),
-            );
-        }
-        thread::sleep(Duration::from_millis(200));
-    }
-    fail(&window, "O backend não respondeu em 60 segundos.".to_string());
 }
 
-/// Pasta do backend no projeto, usada em desenvolvimento (`cargo run`).
-fn backend_dir() -> PathBuf {
-    std::env::var_os("DISTOPIA_BACKEND_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            manifest.parent().unwrap_or(&manifest).join("backend")
-        })
-}
-
-fn log_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("Distopia").join("backend.log")
-}
-
-/// Backend empacotado, instalado ao lado do executável do aplicativo.
-fn bundled_backend() -> Option<PathBuf> {
-    let path = std::env::current_exe().ok()?.parent()?.join("distopia-backend.exe");
-    path.is_file().then_some(path)
-}
-
-fn spawn_backend(port: u16) -> std::io::Result<Child> {
-    // Instalado: usa o backend empacotado. Em desenvolvimento: o Python da .venv do projeto.
-    let mut command = match bundled_backend() {
-        Some(exe) => Command::new(exe),
-        None => {
-            let dir = backend_dir();
-            let python = dir.join(".venv").join("Scripts").join("python.exe");
-            if !python.is_file() {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    format!("Backend não encontrado (procurei {})", python.display()),
-                ));
-            }
-            let mut command = Command::new(python);
-            command.args(["-m", "app"]).current_dir(dir);
-            command
-        }
+/// O servidor aceita conexões no host e na porta do endereço?
+fn reachable(url: &Url) -> bool {
+    let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
+        return false;
     };
-
-    let log = log_path();
-    if let Some(parent) = log.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let stdout = File::create(&log)?;
-    let stderr = stdout.try_clone()?;
-
-    command
-        .env("DISTOPIA_PORT", port.to_string())
-        // O backend se encerra sozinho quando este processo deixa de existir,
-        // mesmo que o aplicativo trave ou seja finalizado à força.
-        .env("DISTOPIA_PARENT_PID", std::process::id().to_string())
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(stderr)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
+    let Ok(addresses) = (host, port).to_socket_addrs() else {
+        return false;
+    };
+    addresses
+        .into_iter()
+        .any(|address| TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_ok())
 }
 
-/// Mostra o erro na tela de carregamento.
-fn fail(window: &WebviewWindow, message: String) {
+/// Espera o servidor (sem desistir) e leva a janela para a interface.
+fn connect(window: WebviewWindow, server: Result<Url, String>) {
+    let server = match server {
+        Ok(url) => url,
+        Err(message) => return show(&window, "showError", &message),
+    };
+    let mut warned = false;
+    while !reachable(&server) {
+        if !warned {
+            show(&window, "showWaiting", server.as_str());
+            warned = true;
+        }
+        thread::sleep(RETRY_EVERY);
+    }
+    // A interface pede a senha (ou a criação da primeira conta, só a partir deste PC).
+    if let Err(error) = window.navigate(server) {
+        show(&window, "showError", &format!("Falha ao abrir a interface: {error}"));
+    }
+}
+
+/// Chama uma função da tela de carregamento (shell/index.html).
+fn show(window: &WebviewWindow, function: &str, message: &str) {
     // Dá tempo de a tela de carregamento terminar de abrir.
     thread::sleep(Duration::from_millis(600));
-    let script = format!(
-        "showError({})",
-        serde_json::to_string(&message).unwrap_or_else(|_| "\"Erro\"".into())
-    );
-    let _ = window.eval(&script);
+    let argument = serde_json::to_string(message).unwrap_or_else(|_| "\"\"".into());
+    let _ = window.eval(&format!("{function}({argument})"));
 }
