@@ -22,7 +22,7 @@ from enum import Enum
 import anyio
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import buscar_documentos, criar_arquivo, ler_arquivo, listar_diretorio, sandbox
+from . import buscar_documentos, criar_arquivo, criar_pasta, ler_arquivo, listar_diretorio, procurar, sandbox
 from .context import ToolContext
 from .sandbox import ToolError
 
@@ -97,6 +97,18 @@ TOOLS: dict[str, Tool] = {
             admin_only=True,
         ),
         Tool(
+            name="procurar",
+            description=(
+                "Procura pastas e arquivos pelo nome em TODAS as pastas liberadas do computador. Use "
+                "quando o usuário perguntar onde está algo ou pedir para achar uma pasta/arquivo sem "
+                "dar o caminho completo."
+            ),
+            args_model=procurar.Args,
+            handler=procurar.run,
+            risk=Risk.READ,
+            admin_only=True,
+        ),
+        Tool(
             name="ler_arquivo",
             description=(
                 "Lê um arquivo de texto que EXISTE no computador do usuário (citado por ele ou visto "
@@ -118,6 +130,18 @@ TOOLS: dict[str, Tool] = {
             risk=Risk.WRITE,
             admin_only=True,
             describe=criar_arquivo.describe,
+        ),
+        Tool(
+            name="criar_pasta",
+            description=(
+                "Cria uma pasta vazia e suas subpastas ausentes. Use somente quando o usuário "
+                "pedir explicitamente para criar uma pasta."
+            ),
+            args_model=criar_pasta.Args,
+            handler=criar_pasta.run,
+            risk=Risk.WRITE,
+            admin_only=True,
+            describe=criar_pasta.describe,
         ),
         Tool(
             name="buscar_documentos",
