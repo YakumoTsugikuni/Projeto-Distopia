@@ -26,7 +26,7 @@ todas servidas pelo **mesmo backend**:
 | RAM | 16 GB DDR4 |
 | SO | Windows 11 |
 
-- Modelo base: `qwen2.5-coder:7b` (Q4_K_M, ~4,7 GB) com contexto de 8192 tokens, 100% na GPU.
+- Modelo base: `qwen2.5-coder:7b` (Q4_K_M, ~4,7 GB) com contexto de 16384 tokens (flash attention + cache KV q8_0), 100% na GPU.
 - **Orçamento de VRAM (regra da v2):** a VRAM pertence ao modelo. Nenhum outro componente da Distopia
   (janela desktop, persistência, interface) pode provocar o transbordo do modelo para a RAM.
   Critério de verificação: com o aplicativo aberto e uma conversa em andamento, `ollama ps` continua mostrando `100% GPU`.

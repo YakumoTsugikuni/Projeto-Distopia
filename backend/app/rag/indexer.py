@@ -45,7 +45,11 @@ def extract_text(file_path: str) -> str:
             return f.read()
 
 
-def chunk_text(text: str, chunk_size: int = 600, overlap: int = 100) -> list[str]:
+CHUNK_SIZE = 600
+CHUNK_OVERLAP = 100  # retriever.py usa para emendar trechos vizinhos sem repetir texto
+
+
+def chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
     text = " ".join(text.split())  # Limpa quebras de linha excessivas
     chunks = []
     start = 0

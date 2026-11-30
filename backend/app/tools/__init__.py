@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 import anyio
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from . import buscar_documentos, criar_arquivo, ler_arquivo, listar_diretorio, sandbox
 from .context import ToolContext
@@ -30,10 +30,15 @@ log = logging.getLogger("distopia.tools")
 
 MAX_OUTPUT_CHARS = 6000
 MAX_LISTED_DOCUMENTS = 20
+_SCHEMA_ONLY_FOR_VALIDATION = {"title", "maxLength", "minLength", "minimum", "maximum"}
 
 ADMIN_ONLY_MESSAGE = (
     "Acesso negado: as ferramentas de arquivos e pastas do computador são exclusivas de "
     "contas de administrador. Informe isso ao usuário; não tente outro caminho."
+)
+EXTERNAL_ADMIN_ONLY_MESSAGE = (
+    "Acesso negado: as ferramentas externas (servidores MCP) são exclusivas de contas de "
+    "administrador. Informe isso ao usuário; não tente outro caminho."
 )
 
 
@@ -56,10 +61,22 @@ class Tool:
     admin_only: bool = False
     # (resumo, detalhe) exibidos ao usuário no pedido de confirmação.
     describe: Callable[[BaseModel], tuple[str, str]] | None = None
+    # Ferramentas externas (MCP) trazem o próprio JSON Schema; as internas usam args_model.
+    parameters: dict | None = None
+    external: bool = False
 
     @property
     def needs_confirmation(self) -> bool:
         return self.risk is not Risk.READ
+
+
+class ExternalArgs(BaseModel):
+    """Argumentos de ferramenta externa: quem valida de verdade é o servidor MCP.
+
+    Aqui só se garante que é um objeto; mcp_client confere os campos obrigatórios.
+    """
+
+    model_config = ConfigDict(extra="allow")
 
 
 @dataclass(frozen=True)
@@ -73,10 +90,7 @@ TOOLS: dict[str, Tool] = {
     for tool in (
         Tool(
             name="listar_diretorio",
-            description=(
-                "Lista os arquivos e subpastas de uma pasta do computador do usuário. "
-                "Use somente quando o usuário perguntar sobre pastas ou arquivos dele."
-            ),
+            description="Lista arquivos e subpastas de uma pasta do computador do usuário.",
             args_model=listar_diretorio.Args,
             handler=listar_diretorio.run,
             risk=Risk.READ,
@@ -85,9 +99,8 @@ TOOLS: dict[str, Tool] = {
         Tool(
             name="ler_arquivo",
             description=(
-                "Lê um arquivo de texto que EXISTE em uma pasta do computador do usuário. Use somente "
-                "quando o usuário citar um arquivo real ou depois de vê-lo em listar_diretorio. "
-                "Não use para responder perguntas de conhecimento geral."
+                "Lê um arquivo de texto que EXISTE no computador do usuário (citado por ele ou visto "
+                "em listar_diretorio). Não serve para conhecimento geral."
             ),
             args_model=ler_arquivo.Args,
             handler=ler_arquivo.run,
@@ -97,10 +110,8 @@ TOOLS: dict[str, Tool] = {
         Tool(
             name="criar_arquivo",
             description=(
-                "Cria um arquivo de texto com o conteúdo informado. Use somente quando o usuário "
-                "pedir explicitamente para criar ou salvar um arquivo. As pastas do caminho que "
-                "ainda não existem são criadas automaticamente (ex.: src/main/java/App.java). "
-                "O usuário confirma a ação na interface antes de ela ser executada."
+                "Cria um arquivo de texto quando o usuário pede para criar ou salvar um. Pastas que "
+                "faltam no caminho são criadas. A interface pede a confirmação dele."
             ),
             args_model=criar_arquivo.Args,
             handler=criar_arquivo.run,
@@ -111,11 +122,10 @@ TOOLS: dict[str, Tool] = {
         Tool(
             name="buscar_documentos",
             description=(
-                "Busca trechos nos documentos que o usuário enviou para a Distopia (a Biblioteca dele "
-                "e os anexos desta conversa). Use SOMENTE quando a pergunta citar explicitamente um "
-                "arquivo, PDF, especificação, contrato, manual, anexo ou 'meus documentos' / 'minha "
-                "biblioteca'. NÃO use para conhecimento geral, programação ou conversa, nem para "
-                "arquivos que estão em pastas do computador."
+                "Busca trechos nos documentos que o usuário enviou (Biblioteca e anexos da conversa). "
+                "Use SOMENTE quando a pergunta citar um documento, PDF, especificação, manual, anexo "
+                "ou 'minha biblioteca'. NÃO use para conhecimento geral, programação ou conversa, nem "
+                "para pastas do computador."
             ),
             args_model=buscar_documentos.Args,
             context_handler=buscar_documentos.run,
@@ -125,10 +135,26 @@ TOOLS: dict[str, Tool] = {
 }
 
 
+BUILTIN_NAMES = frozenset(TOOLS)
+
+
+def register_external(new_tools: list[Tool]) -> None:
+    """Troca o conjunto de ferramentas externas (MCP) pelo informado.
+
+    Nunca substitui uma ferramenta interna, mesmo que o nome coincida.
+    """
+    for name in [n for n, t in TOOLS.items() if t.external]:
+        del TOOLS[name]
+    for tool in new_tools:
+        if not tool.external or tool.name in BUILTIN_NAMES:
+            raise ValueError(f"Ferramenta externa inválida: {tool.name}")
+        TOOLS[tool.name] = tool
+
+
 def authorize(tool: Tool, context: ToolContext) -> None:
     """Lança ToolError se a conta da sessão não pode usar a ferramenta."""
     if tool.admin_only and not context.is_admin:
-        raise ToolError(ADMIN_ONLY_MESSAGE)
+        raise ToolError(EXTERNAL_ADMIN_ONLY_MESSAGE if tool.external else ADMIN_ONLY_MESSAGE)
 
 
 def available(context: ToolContext) -> list[Tool]:
@@ -146,7 +172,7 @@ def available(context: ToolContext) -> list[Tool]:
 
 def _description(tool: Tool, context: ToolContext) -> str:
     """Descrição com o que só se sabe na hora: pastas liberadas e documentos da conta."""
-    if tool.admin_only:
+    if tool.name == "listar_diretorio":  # uma vez só: vale para as três ferramentas de disco
         return f"{tool.description} {sandbox.roots_hint()}"
     if tool.name == "buscar_documentos":
         names = list(context.document_names[:MAX_LISTED_DOCUMENTS])
@@ -160,9 +186,23 @@ def ollama_schemas(context: ToolContext) -> list[dict]:
     """Definições no formato `tools` aceito por /api/chat, só do que a conta pode usar."""
     schemas = []
     for tool in available(context):
+        if tool.parameters is not None:
+            schemas.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.parameters,
+                    },
+                }
+            )
+            continue
         raw = tool.args_model.model_json_schema()
+        # Limites de tamanho/valor custam tokens a cada mensagem e não ajudam o
+        # modelo; continuam valendo na validação (prepare).
         properties = {
-            name: {k: v for k, v in prop.items() if k != "title"}
+            name: {k: v for k, v in prop.items() if k not in _SCHEMA_ONLY_FOR_VALIDATION}
             for name, prop in raw.get("properties", {}).items()
         }
         schemas.append(

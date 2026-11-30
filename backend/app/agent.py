@@ -29,7 +29,11 @@ def trim_history(messages: list[dict]) -> list[dict]:
         if budget < 0 and kept:
             break
         kept.append(message)
-    return list(reversed(kept))
+    kept.reverse()
+    # Não começa por uma resposta ou resultado de ferramenta solto.
+    while len(kept) > 1 and kept[0]["role"] != "user":
+        kept.pop(0)
+    return kept
 
 
 # Modelos pequenos (qwen2.5-coder em especial) às vezes escrevem a chamada de
@@ -47,6 +51,55 @@ def _looks_like_text(content: str) -> bool | None:
     if any(prefix.startswith(head) for prefix in _TOOL_TEXT_PREFIXES):
         return None
     return True
+
+
+class _TextStream:
+    """Libera o texto do modelo linha a linha, retendo um possível bloco de chamada.
+
+    O qwen às vezes escreve uma frase ("Vou listar…") e, em seguida, a chamada
+    como JSON. Uma linha que começa como chamada (`{`, `<tool_call>`, ```json)
+    fica retida até o fim da resposta; aí `finish()` decide se era chamada.
+    """
+
+    def __init__(self) -> None:
+        self.content = ""
+        self.emitted = 0
+        self.held_from: int | None = None
+
+    def feed(self, text: str) -> str:
+        """Acrescenta texto e devolve o trecho que já pode ir para a tela."""
+        self.content += text
+        if self.held_from is not None:
+            return ""
+        out = []
+        while self.emitted < len(self.content):
+            pending = self.content[self.emitted :]
+            newline = pending.find("\n")
+            line = pending if newline == -1 else pending[: newline + 1]
+            at_line_start = self.emitted == 0 or self.content[self.emitted - 1] == "\n"
+            if at_line_start:
+                verdict = _looks_like_text(line)
+                if verdict is False:
+                    self.held_from = self.emitted
+                    break
+                if verdict is None and newline == -1:
+                    break  # linha incompleta e ambígua: espera o resto
+            out.append(line)
+            self.emitted += len(line)
+        return "".join(out)
+
+    def finish(self) -> tuple[str, list[dict]]:
+        """(texto restante para a tela, chamadas encontradas no bloco retido)."""
+        if self.held_from is not None:
+            tail = self.content[self.held_from :]
+            calls = _parse_text_tool_calls(tail)
+            if calls:
+                self.content = self.content[: self.held_from].rstrip()
+                return "", calls
+            return tail, []
+        rest = self.content[self.emitted :]
+        self.emitted = len(self.content)
+        return rest, []
 
 
 def _strip_wrappers(content: str) -> str:
@@ -112,6 +165,7 @@ async def run(
         calls: list[dict] = []
         truncated = False
         streaming: bool | None = None  # None = ainda não decidido
+        stream = _TextStream()
         async for chunk in chat_stream(client, messages, schemas):
             message = chunk.get("message") or {}
             if text := message.get("content"):
@@ -119,12 +173,21 @@ async def run(
                 if streaming is None:
                     # Segura o início até saber se é texto ou uma chamada de ferramenta escrita como JSON.
                     streaming = _looks_like_text(content)
-                    if streaming:
-                        yield {"type": "token", "text": content}
-                elif streaming:
-                    yield {"type": "token", "text": text}
+                    if streaming and (ready := stream.feed(content)):
+                        yield {"type": "token", "text": ready}
+                elif streaming and (ready := stream.feed(text)):
+                    yield {"type": "token", "text": ready}
             calls.extend(message.get("tool_calls") or [])
             truncated = chunk.get("done_reason") == "length"
+
+        if streaming:
+            # Texto que terminou em uma chamada escrita como JSON ("Vou listar…" + {…}).
+            rest, tail_calls = stream.finish()
+            if rest:
+                yield {"type": "token", "text": rest}
+            if tail_calls and not calls:
+                calls = tail_calls
+                content = stream.content
 
         if not calls and not streaming and content:
             calls = _parse_text_tool_calls(content)

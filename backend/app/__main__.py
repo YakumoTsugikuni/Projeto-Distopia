@@ -33,6 +33,11 @@ def main() -> None:
 
         return set_password(sys.argv[2:])
 
+    if sys.argv[1:2] == ["mcp"]:  # servidor MCP via stdio (ver mcp_server.py)
+        from .mcp_server import main as mcp_main
+
+        return mcp_main(sys.argv[2:])
+
     parent = os.environ.get("DISTOPIA_PARENT_PID", "")
     if parent.isdigit() and os.name == "nt":
         threading.Thread(target=_exit_with_parent, args=(int(parent),), daemon=True).start()

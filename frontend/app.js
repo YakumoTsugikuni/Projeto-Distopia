@@ -1108,11 +1108,55 @@ async function loadUsers() {
   $("users").replaceChildren(...users.map(userRow));
 }
 
+function renderMcp({ config, servers }) {
+  $("mcp-config").textContent = config;
+  if (!servers.length) {
+    $("mcp-servers").replaceChildren(el("p", "muted", "Nenhum servidor configurado."));
+    return;
+  }
+  $("mcp-servers").replaceChildren(
+    ...servers.map((server) => {
+      const row = el("div", server.connected ? "row mcp-row" : "row mcp-row down");
+      const detail = server.connected
+        ? `${server.tools.length} ferramenta(s)` + (server.skipped.length ? `, ${server.skipped.length} fora do limite` : "")
+        : `indisponível: ${server.error}`;
+      row.append(el("span", "row-name", server.name), el("span", "muted", detail));
+      row.title = server.tools.join("\n");
+      return row;
+    })
+  );
+}
+
+async function loadMcp() {
+  if (!state.user || !state.user.is_admin) return;
+  const response = await fetch("/api/mcp");
+  if (response.ok) renderMcp(await response.json());
+}
+
+$("mcp-reload").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  $("mcp-result").textContent = "Conectando…";
+  try {
+    const response = await jsonRequest("/api/mcp/reload", {});
+    if (response.status === 401) return showLogin();
+    if (!response.ok) {
+      $("mcp-result").textContent = await responseMessage(response, "Não foi possível recarregar.");
+      return;
+    }
+    renderMcp(await response.json());
+    $("mcp-result").textContent = "Configuração recarregada.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("open-account").addEventListener("click", async () => {
   closeDrawer();
   $("own-password-result").textContent = "";
   $("new-user-result").textContent = "";
-  await loadUsers();
+  $("mcp-result").textContent = "";
+  await Promise.all([loadUsers(), loadMcp()]);
   $("account-dialog").showModal();
 });
 

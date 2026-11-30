@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from .config import settings
 
 DB_PATH = settings.data_dir / "distopia.db"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 TITLE_MAX = 60
 
 _SCHEMA_V1 = """
@@ -65,6 +65,13 @@ CREATE TABLE documents (
 CREATE INDEX idx_documents_owner ON documents(user_id, conversation_id);
 """
 
+# v3: memória de conversas longas. O início da conversa vira um resumo
+# (summary) e só as mensagens com id > summary_upto vão inteiras ao modelo.
+_MIGRATION_V3 = """
+ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT '';
+ALTER TABLE conversations ADD COLUMN summary_upto INTEGER NOT NULL DEFAULT 0;
+"""
+
 
 @contextmanager
 def _db() -> Iterator[sqlite3.Connection]:
@@ -85,7 +92,7 @@ def init() -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")  # leituras não bloqueiam a escrita
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        for target, script in ((1, _SCHEMA_V1), (2, _MIGRATION_V2)):
+        for target, script in ((1, _SCHEMA_V1), (2, _MIGRATION_V2), (3, _MIGRATION_V3)):
             if version < target:
                 conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {target};\nCOMMIT;")
                 version = target
@@ -273,22 +280,110 @@ def get_messages(conversation_id: str, before: int | None = None, limit: int = 5
     return [_message(r) for r in reversed(rows[:limit])], has_more
 
 
-def context_messages(conversation_id: str, limit: int = 200) -> list[dict]:
-    """Turnos recentes de usuário/assistente, no formato enviado ao modelo."""
-    with _db() as db:
-        rows = db.execute(
-            "SELECT role, content FROM messages WHERE conversation_id = ? "
-            "AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT ?",
-            (conversation_id, limit),
-        ).fetchall()
+def _merge_turns(rows) -> list[dict]:
+    """Trechos seguidos do mesmo papel (texto antes e depois de uma ferramenta) viram um turno só.
+
+    Cada turno guarda `last_id`, o id da última mensagem que o compõe.
+    """
     messages: list[dict] = []
-    for row in reversed(rows):
-        # Trechos seguidos do mesmo papel (texto antes e depois de uma ferramenta) viram um turno só.
+    for row in rows:
         if messages and messages[-1]["role"] == row["role"]:
             messages[-1]["content"] += "\n" + row["content"]
+            messages[-1]["last_id"] = row["id"]
         else:
-            messages.append({"role": row["role"], "content": row["content"]})
+            messages.append({"role": row["role"], "content": row["content"], "last_id": row["id"]})
     return messages
+
+
+def _summary_state(db: sqlite3.Connection, conversation_id: str) -> tuple[str, int]:
+    row = db.execute(
+        "SELECT summary, summary_upto FROM conversations WHERE id = ?", (conversation_id,)
+    ).fetchone()
+    return (row["summary"], row["summary_upto"]) if row else ("", 0)
+
+
+def unsummarized_turns(conversation_id: str, limit: int = 400) -> tuple[str, int, list[dict]]:
+    """(resumo do início, id da última mensagem resumida, turnos posteriores com `last_id`)."""
+    with _db() as db:
+        summary, upto = _summary_state(db, conversation_id)
+        rows = db.execute(
+            "SELECT id, role, content FROM messages WHERE conversation_id = ? AND id > ? "
+            "AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT ?",
+            (conversation_id, upto, limit),
+        ).fetchall()
+    return summary, upto, _merge_turns(reversed(rows))
+
+
+TOOL_HISTORY_CHARS = 700  # resultado de ferramenta de turnos anteriores, encurtado
+
+
+def _history_messages(rows) -> list[dict]:
+    """Linhas do banco no formato de /api/chat, incluindo as ferramentas usadas.
+
+    Sem as chamadas e resultados de ferramentas, o modelo "lembra" errado o que
+    aconteceu (ex.: diz que a agenda está vazia logo depois de criar um item) e
+    deixa de consultar a ferramenta de novo. Resultados longos entram encurtados.
+    """
+    messages: list[dict] = []
+    for row in rows:
+        role, content = row["role"], row["content"]
+        if role == "tool":
+            meta = json.loads(row["meta"]) if row["meta"] else {}
+            name = str(meta.get("name") or "ferramenta")
+            call = {"function": {"name": name, "arguments": meta.get("args") or {}}}
+            last = messages[-1] if messages else None
+            if last and last["role"] == "assistant" and "tool_calls" in last:
+                last["tool_calls"].append(call)  # várias ferramentas no mesmo passo
+            elif last and last["role"] == "assistant":
+                last["tool_calls"] = [call]  # texto do assistente logo antes da chamada
+            else:
+                messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
+            if len(content) > TOOL_HISTORY_CHARS:
+                content = content[:TOOL_HISTORY_CHARS] + " […]"
+            messages.append({"role": "tool", "tool_name": name, "content": content})
+            continue
+        last = messages[-1] if messages else None
+        if last and last["role"] == role and "tool_calls" not in last:
+            last["content"] += "\n" + content  # trechos seguidos do mesmo papel viram um turno
+        else:
+            messages.append({"role": role, "content": content})
+    return messages
+
+
+def context_messages(conversation_id: str, limit: int = 200) -> list[dict]:
+    """Histórico recente no formato enviado ao modelo (com as ferramentas usadas).
+
+    Se o início da conversa já foi resumido (memory.py), o resumo entra no
+    primeiro turno do usuário e as mensagens resumidas ficam de fora.
+    """
+    with _db() as db:
+        summary, upto = _summary_state(db, conversation_id)
+        rows = db.execute(
+            "SELECT id, role, content, meta FROM messages WHERE conversation_id = ? AND id > ? "
+            "ORDER BY id DESC LIMIT ?",
+            (conversation_id, upto, limit),
+        ).fetchall()
+    rows = list(reversed(rows))
+    while rows and rows[0]["role"] != "user":  # o histórico começa sempre por uma pergunta
+        rows.pop(0)
+    messages = _history_messages(rows)
+    if summary:
+        note = f"[Resumo automático do início desta conversa]\n{summary}\n[Fim do resumo]"
+        if messages and messages[0]["role"] == "user":
+            messages[0]["content"] = f"{note}\n\n{messages[0]['content']}"
+        else:
+            messages.insert(0, {"role": "user", "content": note})
+    return messages
+
+
+def set_summary(conversation_id: str, summary: str, upto: int, expected_upto: int) -> bool:
+    """Grava o resumo só se ninguém o atualizou desde a leitura (`expected_upto`)."""
+    with _db() as db:
+        cur = db.execute(
+            "UPDATE conversations SET summary = ?, summary_upto = ? WHERE id = ? AND summary_upto = ?",
+            (summary, upto, conversation_id, expected_upto),
+        )
+    return cur.rowcount > 0
 
 
 # ---------- Documentos (registro; o conteúdo fica em disco e no índice vetorial) ----------
