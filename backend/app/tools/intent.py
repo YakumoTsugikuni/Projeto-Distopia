@@ -69,6 +69,26 @@ def document_call(text: str, names: tuple[str, ...]) -> dict | None:
     return {"function": {"name": "buscar_documentos", "arguments": {"consulta": text.strip()[:500]}}}
 
 
+# "Consegue detalhar?", "explica melhor", "e sobre a autenticação?" logo depois de uma busca.
+_FOLLOWUP = re.compile(
+    r"\b(detalh\w*|aprofund\w*|expli\w*|continu\w*|exemplos?|resum\w*|mais (sobre|detalhes|informac\w*)"
+    r"|fale mais|fala mais|o que mais|e sobre|cite|onde (diz|fala)|qual parte|que parte|trecho\w*)\b"
+)
+
+
+def followup_document_call(text: str, previous_query: str | None) -> dict | None:
+    """Nova busca quando a pergunta continua a anterior, que consultou os documentos.
+
+    Sem isso o modelo "detalha" com explicações genéricas que não estão no documento (medido).
+    A consulta junta a pergunta anterior com a nova, para achar trechos do mesmo assunto.
+    """
+    norm = _norm(text)
+    if not previous_query or len(norm) > 160 or _CHANGE.search(norm) or not _FOLLOWUP.search(norm):
+        return None
+    query = f"{previous_query.strip()} {text.strip()}"[:500]
+    return {"function": {"name": "buscar_documentos", "arguments": {"consulta": query}}}
+
+
 def listing_call(text: str, roots: tuple[Path, ...] | None = None) -> dict | None:
     """Chamada no formato do Ollama ({"function": {...}}) ou None se o pedido não é inequívoco."""
     roots = settings.allowed_roots if roots is None else roots
