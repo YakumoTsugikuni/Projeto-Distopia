@@ -368,13 +368,24 @@ function toBottom() {
   jumpButton.hidden = true;
 }
 
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Reinicia a animação "digitada" (style.css, .typed) num título que acabou de chegar.
+function typeIn(node) {
+  const n = Math.min(Math.max(node.textContent.length, 1), 48);
+  node.style.setProperty("--n", n);
+  node.classList.remove("typed");
+  void node.offsetWidth; // força o reinício
+  node.classList.add("typed");
+  node.addEventListener("animationend", () => node.classList.remove("typed"), { once: true });
+}
+
 let smoothTimer = 0;
 function smoothToBottom() {
   state.follow = true;
   state.smoothing = true; // ignora eventos de scroll da própria animação
   jumpButton.hidden = true;
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+  messagesEl.scrollTo({ top: messagesEl.scrollHeight, behavior: reducedMotion() ? "auto" : "smooth" });
   clearTimeout(smoothTimer);
   smoothTimer = setTimeout(() => {
     state.smoothing = false;
@@ -595,16 +606,31 @@ function startRename(row, conversation) {
 function renderConversations() {
   const query = searchInput.value.trim().toLowerCase();
   const visible = state.conversations.filter((c) => !query || c.title.toLowerCase().includes(query));
+  // Títulos já mostrados: um que chega ou muda é "digitado" (nada anima na primeira carga).
+  const seen = state.titles;
+  state.titles = new Map(state.conversations.map((c) => [c.id, c.title]));
   const nodes = [];
   let lastLabel = null;
   for (const conversation of visible) {
     const label = groupLabel(conversation.updated_at);
     if (label !== lastLabel) nodes.push(el("div", "group", label));
     lastLabel = label;
-    nodes.push(conversationRow(conversation));
+    const row = conversationRow(conversation);
+    if (seen && conversation.title && seen.get(conversation.id) !== conversation.title) {
+      requestAnimationFrame(() => typeIn(row.querySelector(".open")));
+    }
+    nodes.push(row);
   }
   if (!nodes.length) nodes.push(el("div", "empty-list", query ? "Nada encontrado." : "Nenhuma conversa ainda."));
   conversationsEl.replaceChildren(...nodes);
+}
+
+// Título da barra de cima; anima só quando muda de verdade.
+function setTitle(text) {
+  const node = $("title");
+  if (node.textContent === text) return;
+  node.textContent = text;
+  if (text !== "Nova conversa") typeIn(node);
 }
 
 async function loadConversations() {
@@ -613,7 +639,7 @@ async function loadConversations() {
   state.conversations = (await response.json()).conversations;
   renderConversations();
   const current = state.conversations.find((c) => c.id === state.id);
-  if (current) $("title").textContent = current.title || "Nova conversa";
+  if (current) setTitle(current.title || "Nova conversa");
 }
 
 searchInput.addEventListener("input", renderConversations);
@@ -1231,7 +1257,15 @@ function addConfirmCard(event) {
     const ok = response && response.ok;
     status.textContent = ok ? (approved ? "Autorizado" : "Recusado") : "Pedido expirado";
     status.className = `result ${ok && approved ? "ok" : ""}`;
+    const before = card.offsetHeight;
     card.classList.add("decided", ok ? (approved ? "approved" : "denied") : "expired");
+    if (!reducedMotion()) {
+      // Encolhe até a linha da decisão (o CSS esconde o detalhe; aqui só a altura é animada).
+      card.animate([{ height: `${before}px` }, { height: `${card.offsetHeight}px` }], {
+        duration: 240,
+        easing: "cubic-bezier(0.7, 0, 0.2, 1)",
+      });
+    }
     if (state.abort) setPhase(ok && approved ? "tool" : "thinking");
   };
 
@@ -1289,22 +1323,31 @@ async function sendMessage(text, controller) {
   const handle = (event) => {
     if (event.type === "conversation") {
       state.id = event.id;
-      $("title").textContent = event.title || "Nova conversa";
+      setTitle(event.title || "Nova conversa");
       history.replaceState(null, "", `#/c/${event.id}`); // não dispara hashchange
       loadConversations();
     } else if (event.type === "token") {
       pending += event.text;
       if (!frame) frame = requestAnimationFrame(flush);
     } else if (event.type === "retract") {
-      // O servidor descartou o texto em andamento (resposta incoerente com o que foi feito).
+      // O servidor descartou o texto em andamento (resposta incoerente com o que foi feito):
+      // o balão falha e some, um carimbo avisa, e a nova resposta vem num balão novo
+      // (assim os tokens que chegarem durante a animação não são apagados junto).
       cancelAnimationFrame(frame);
       frame = 0;
       pending = "";
       raw = "";
       if (bubble) {
-        bubble.querySelector(".md").replaceChildren();
-        bubble.classList.remove("streaming");
+        const old = bubble;
+        old.classList.remove("streaming");
+        old.classList.add("retracting");
+        const stamp = el("div", "stamp", "resposta refeita pela verificação");
+        stamp.addEventListener("animationend", (e) => e.animationName === "stamp-out" && stamp.remove());
+        bubble = assistantMessage("");
         bubble.classList.add("pending");
+        old.after(stamp, bubble);
+        setTimeout(() => old.remove(), reducedMotion() ? 0 : 300);
+        contentGrew();
       }
       setPhase("thinking");
     } else if (event.type === "tool_call") {
@@ -1317,7 +1360,10 @@ async function sendMessage(text, controller) {
       addConfirmCard(event);
       setPhase("confirm");
     } else if (event.type === "tool_result") {
-      if (card) fillToolCard(card, event.ok, event.output);
+      if (card) {
+        fillToolCard(card, event.ok, event.output);
+        card.classList.add("settled"); // só ao vivo: o histórico carregado não "trava" o LED
+      }
       bubble = assistantMessage("");
       bubble.classList.add("pending");
       append(bubble);
