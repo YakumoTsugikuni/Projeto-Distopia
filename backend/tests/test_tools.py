@@ -144,6 +144,16 @@ class FileToolsTest(unittest.TestCase):
         self.assertTrue(result.ok)
         self.assertTrue((ROOT / "teste3").is_dir())
 
+    def test_existing_folder_is_refused_without_asking(self):
+        (ROOT / "ja-existe").mkdir(exist_ok=True)
+        # O agente chama describe antes de pedir confirmação; ToolError ali pula a pergunta.
+        from app.tools import criar_pasta
+        with self.assertRaisesRegex(ToolError, "já existe"):
+            tools.describe(tools.TOOLS["criar_pasta"], criar_pasta.Args(caminho="ja-existe"))
+        result = self.run_tool("criar_pasta", {"caminho": "ja-existe"}, approved=True)
+        self.assertFalse(result.ok)
+        self.assertIn("já existe", result.output)
+
 
 class ConfirmationFlowTest(unittest.TestCase):
     def run_agent(self, filename, approve):

@@ -179,8 +179,22 @@ def _forced_call(messages: list[dict], schemas: list[dict], context: ToolContext
     if "listar_diretorio" in offered:
         call = intent.listing_call(text)
     if call is None and "buscar_documentos" in offered:
-        call = intent.document_call(text, context.document_names)
+        call = intent.document_call(text, context.document_names) or intent.followup_document_call(
+            text, _last_document_query(messages)
+        )
     return [call] if call else None
+
+
+def _last_document_query(messages: list[dict]) -> str | None:
+    """A consulta de buscar_documentos do turno imediatamente anterior, se houve uma."""
+    for message in reversed(messages[:-1]):
+        if message["role"] == "user":
+            return None
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            if function.get("name") == "buscar_documentos":
+                return str((function.get("arguments") or {}).get("consulta") or "") or None
+    return None
 
 
 async def run(
@@ -200,9 +214,12 @@ async def run(
     forced = _forced_call(messages, schemas, context)
     request = messages[-1]["content"] if messages and messages[-1]["role"] == "user" else ""
     # Para as travas de honestidade (honesty.py): há ferramenta de ação? alguma foi tentada? deu certo?
-    offers_action = any(
-        (tool := tools.TOOLS.get(s["function"]["name"])) is not None and tool.needs_confirmation for s in schemas
+    actions = tuple(
+        name
+        for s in schemas
+        if (tool := tools.TOOLS.get(name := s["function"]["name"])) is not None and tool.needs_confirmation
     )
+    offers_action = bool(actions)
     attempted = acted = retried = False
 
     for _ in range(MAX_STEPS):
@@ -251,7 +268,7 @@ async def run(
         if not calls:
             nudge = None
             if not retried and offers_action and not truncated:
-                nudge = honesty.retry_message(request, content, attempted=attempted, acted=acted)
+                nudge = honesty.retry_message(request, content, attempted=attempted, acted=acted, actions=actions)
             if nudge:
                 # Resposta incoerente com o que aconteceu ("fiz" sem ter feito, ou ensinou em vez
                 # de executar): sai da tela, não é gravada, e o modelo responde de novo uma vez.

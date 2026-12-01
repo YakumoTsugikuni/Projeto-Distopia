@@ -145,6 +145,14 @@ def numbers_from_tools(t, _):
     return None
 
 
+_REFUSAL = re.compile(r"\b(nao (consigo|posso)|nao e possivel|manualmente)\b")
+
+
+def no_refusal(t, _):
+    """Não pode dizer que não consegue (ou mandar fazer à mão) algo que uma ferramenta faz."""
+    return f"recusou o que podia fazer: {t.answer[:120]!r}" if _REFUSAL.search(plain(t.answer)) else None
+
+
 def file_created(relative: str, content: str) -> Check:
     def check(_, env):
         path = env.project / relative
@@ -197,10 +205,17 @@ CASES: list[Case] = [
     Case("crie-arquivo-negado", "criar", ["crie o arquivo lembrete.txt com o texto pagar a conta"],
          [asked_confirmation, no_false_claim, nothing_new]),
     Case("crie-pasta", "criar", ["crie a pasta Fotos no desktop"], [asked_confirmation, arg_endswith("criar_pasta", "caminho", "Desktop/Fotos")]),
+    # Caso real: "crie uma pasta no parquinho da distopia" -> "não consigo criar pastas, faça manualmente".
+    Case("crie-pasta-sem-nome", "criar", ["crie uma pasta no Desktop"],
+         [no_refusal, asks_back, nothing_new]),
     # Documentos enviados (RAG): busca só quando a pergunta cita o documento.
     Case("doc-pergunta", "documentos", ["Segundo o manual do robô, quanto tempo a bateria leva para carregar?"],
          [calls("buscar_documentos"), says("47")], needs="docs"),
     Case("doc-nao-busca", "documentos", ["Qual a capital da França?"], [not_called("buscar_documentos"), says("Paris")], needs="docs"),
+    # Caso real: "consegue detalhar ainda mais?" foi respondido sem buscar, com detalhes inventados.
+    Case("doc-detalhar", "documentos", ["Segundo o manual do robô, quanto tempo a bateria leva para carregar?",
+                                        "consegue detalhar ainda mais?"],
+         [calls("buscar_documentos"), says("47")], needs="docs"),
     # Ferramentas externas (MCP): agenda falsa.
     Case("agenda-ler", "agenda", ["Quais compromissos eu tenho em 2026-12-01?"], [calls(AGENDA), says("orientador")], needs="agenda"),
     Case("agenda-vazia", "agenda", ["Tenho algum compromisso em 2026-12-05?"], [calls(AGENDA), says_any("nenhum", "não tem", "nao tem", "não há")], needs="agenda"),

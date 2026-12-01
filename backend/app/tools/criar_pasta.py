@@ -33,21 +33,21 @@ def _target(args: Args) -> Path:
     path = resolve_path(args.caminho)
     if path.is_file():
         raise ToolError(f"Já existe um arquivo com esse nome: {path}")
+    if path.is_dir():
+        # Sem isso a interface pedia autorização para "criar" uma pasta que já existe.
+        raise ToolError(f"A pasta {path} já existe. Se o usuário quer uma pasta nova dentro dela, "
+                        "pergunte o nome em uma frase.")
     return path
 
 
 def describe(args: Args) -> tuple[str, str]:
     path = _target(args)
-    if path.is_dir():
-        return f"A pasta já existe: {path}", ""
     folders = _missing_folders(path)
     return f"Criar a pasta {path}", f"Pastas novas: {len(folders)}"
 
 
 def run(args: Args) -> str:
     path = _target(args)
-    if path.is_dir():
-        return f"A pasta já existe: {path}"
     folders = _missing_folders(path)
     try:
         path.mkdir(parents=True, exist_ok=False)

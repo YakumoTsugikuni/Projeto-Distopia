@@ -1,7 +1,9 @@
 import unittest
 from pathlib import Path
 
-from app.tools.intent import document_call, listing_call
+from app.agent import _forced_call
+from app.tools.context import ToolContext
+from app.tools.intent import document_call, followup_document_call, listing_call
 
 ROOTS = (Path(r"F:\Projeto Distopic"), Path("F:\\"), Path(r"C:\Users\Guilh\OneDrive\Desktop"))
 
@@ -64,6 +66,39 @@ class DocumentIntentTest(unittest.TestCase):
 
     def test_no_documents_no_search(self):
         self.assertIsNone(document_call("Segundo o manual, quanto tempo?", ()))
+
+
+class FollowupDocumentTest(unittest.TestCase):
+    PREVIOUS = "o que voce leu do pdf que enviei?"
+
+    def history(self, follow_up, searched=True):
+        turn = [{"role": "user", "content": self.PREVIOUS}]
+        if searched:
+            turn += [
+                {"role": "assistant", "content": "", "tool_calls": [
+                    {"function": {"name": "buscar_documentos", "arguments": {"consulta": self.PREVIOUS}}}]},
+                {"role": "tool", "tool_name": "buscar_documentos", "content": "trechos"},
+            ]
+        return turn + [{"role": "assistant", "content": "O documento fala de..."}, {"role": "user", "content": follow_up}]
+
+    def forced(self, messages):
+        schemas = [{"function": {"name": "buscar_documentos"}}]
+        return _forced_call(messages, schemas, ToolContext(user_id="u", document_names=("espec.pdf",)))
+
+    def test_follow_up_after_a_search_searches_again(self):
+        # Caso real: "consegue detalhar ainda mais?" foi respondido sem buscar, com detalhes inventados.
+        for text in ("consegue detalhar ainda mais?", "explica melhor", "e sobre a autenticação?"):
+            with self.subTest(text=text):
+                call = self.forced(self.history(text))
+                self.assertEqual(call[0]["function"]["name"], "buscar_documentos")
+                self.assertIn(self.PREVIOUS, call[0]["function"]["arguments"]["consulta"])
+                self.assertIn(text, call[0]["function"]["arguments"]["consulta"])
+
+    def test_no_previous_search_or_other_request(self):
+        self.assertIsNone(self.forced(self.history("consegue detalhar ainda mais?", searched=False)))
+        self.assertIsNone(self.forced(self.history("qual a capital da França?")))
+        self.assertIsNone(followup_document_call("detalhe mais", None))
+        self.assertIsNone(followup_document_call("crie um resumo em resumo.txt", "pergunta"))
 
 
 if __name__ == "__main__":

@@ -52,6 +52,17 @@ RETRY_HOW_TO = (
     "que executa isso (a interface pede a autorização dele). Se nenhuma ferramenta oferecida faz isso, diga "
     "em uma frase que não consegue."
 )
+RETRY_REFUSED = (
+    "[Aviso do sistema] Você disse que não consegue, mas há ferramentas de ação oferecidas a você neste turno: "
+    "{actions}. Se uma delas faz o que o usuário pediu, chame-a agora (a interface pede a autorização dele). "
+    "Se faltar um dado que só ele sabe (por exemplo, o nome), pergunte só isso, em uma frase. Só diga que não "
+    "consegue se nenhuma dessas ferramentas fizer o pedido."
+)
+# "Não consigo criar pastas", "não posso fazer isso diretamente": recusa de algo que talvez ela possa.
+_REFUSAL = re.compile(
+    r"\b(nao (consigo|posso|sou capaz|tenho (como|acesso|permissao))|nao e possivel|sou incapaz"
+    r"|nao tenho a capacidade)\b"
+)
 
 
 def _plain(text: str) -> str:
@@ -72,17 +83,26 @@ def claims_done(answer: str) -> bool:
     return bool(_CLAIM.search(text)) and not _NEGATION.search(text)
 
 
-def retry_message(request: str, answer: str, *, attempted: bool, acted: bool) -> str | None:
+def retry_message(
+    request: str, answer: str, *, attempted: bool, acted: bool, actions: tuple[str, ...] = ()
+) -> str | None:
     """Mensagem para pedir outra resposta ao modelo, ou None se a resposta é coerente.
 
     attempted: alguma ferramenta de ação (escrita/execução) foi chamada neste turno.
     acted: alguma delas terminou com sucesso.
+    actions: nomes das ferramentas de ação oferecidas (para a recusa falsa).
     """
     if acted:
         return None
     order = is_order(request)
     if claims_done(answer) and (attempted or order):
         return RETRY_DONE if attempted else RETRY_NOT_CALLED
-    if order and not attempted and _HOW_TO.search(_plain(answer)) and not answer.rstrip().endswith("?"):
+    if not order or attempted:
+        return None
+    text = _plain(answer)
+    if actions and _REFUSAL.search(text):
+        # Vale mesmo terminando em pergunta: "não consigo criar pastas… pode fazer à mão?" (visto de verdade).
+        return RETRY_REFUSED.format(actions=", ".join(actions))
+    if _HOW_TO.search(text) and not answer.rstrip().endswith("?"):
         return RETRY_HOW_TO
     return None
