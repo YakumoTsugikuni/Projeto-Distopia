@@ -161,7 +161,9 @@ def bootstrap() -> None:
 
 # ---------- Origem da requisição ----------
 
-_PROXY_HEADERS = ("x-forwarded-for", "forwarded", "cf-connecting-ip", "cf-ray")
+# tailscale-user-login: o Tailscale Serve também entrega em 127.0.0.1 e sempre manda este cabeçalho
+# (com quem acessou), mas a documentação dele não garante o X-Forwarded-For.
+_PROXY_HEADERS = ("x-forwarded-for", "forwarded", "cf-connecting-ip", "cf-ray", "tailscale-user-login")
 
 
 def is_direct_local(request: Request) -> bool:

@@ -3,8 +3,10 @@
     python distopia_cli.py                      # conversa interativa
     python distopia_cli.py "qual o meu IP?"     # uma pergunta e sai
     python distopia_cli.py --servidor http://cagatronco2000
+    python distopia_cli.py --salvar-servidor https://pc.tailnet.ts.net   # grava o padrão e sai
 
-Servidor: --servidor, ou a variável DISTOPIA_SERVER_URL, ou http://127.0.0.1:8000.
+Servidor: --servidor, ou a variável DISTOPIA_SERVER_URL, ou o salvo com --salvar-servidor,
+ou http://127.0.0.1:8000.
 A sessão fica salva em %LOCALAPPDATA%\\Distopia\\cli-sessao.json (só o cookie de sessão,
 nunca a senha). Comandos dentro da conversa: /ajuda.
 
@@ -30,6 +32,7 @@ import httpx
 DEFAULT_SERVER = "http://127.0.0.1:8000"
 COOKIE = "distopia_session"
 SESSION_FILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Distopia" / "cli-sessao.json"
+CONFIG_FILE = SESSION_FILE.with_name("cli-config.json")  # {"servidor": "..."} de --salvar-servidor
 
 COMMANDS = [
     ("/novo", "começa outra conversa"),
@@ -407,7 +410,10 @@ class Client:
         try:
             return self.http.request(method, path, **kwargs)
         except httpx.ConnectError:
-            raise Fatal(f"Servidor fora do ar em {self.server}. Ele está rodando?") from None
+            hint = ""
+            if self.server == DEFAULT_SERVER:
+                hint = " (servidor em outro PC? distopia --salvar-servidor ENDEREÇO)"
+            raise Fatal(f"Servidor fora do ar em {self.server}. Ele está rodando?{hint}") from None
         except httpx.TimeoutException:
             raise Fatal("O servidor demorou demais para responder.") from None
 
@@ -532,6 +538,13 @@ def _detail(response: httpx.Response) -> str:
     return str(detail)
 
 
+def _saved_server() -> str | None:
+    try:
+        return json.loads(CONFIG_FILE.read_text(encoding="utf-8")).get("servidor") or None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def _short_date(value: float | None) -> str:
     return time.strftime("%d/%m %H:%M", time.localtime(value)) if value else ""
 
@@ -626,8 +639,11 @@ def show_history(conv: dict, messages: list[dict]) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="distopia", description="Converse com a Distopia pelo terminal.")
     parser.add_argument("mensagem", nargs="*", help="pergunta única (sem ela, abre a conversa interativa)")
-    parser.add_argument("--servidor", default=os.environ.get("DISTOPIA_SERVER_URL", DEFAULT_SERVER),
-                        help=f"endereço do servidor (padrão: DISTOPIA_SERVER_URL ou {DEFAULT_SERVER})")
+    parser.add_argument("--servidor", default=None,
+                        help="endereço do servidor (padrão: DISTOPIA_SERVER_URL, o salvo com "
+                             f"--salvar-servidor ou {DEFAULT_SERVER})")
+    parser.add_argument("--salvar-servidor", metavar="ENDEREÇO",
+                        help="grava o endereço do servidor como padrão neste computador e sai")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -635,7 +651,16 @@ def main(argv: list[str] | None = None) -> int:
     if COLOR and os.name == "nt":
         os.system("")  # liga as sequências ANSI no console do Windows
 
-    client = Client(args.servidor)
+    if args.salvar_servidor:
+        server = args.salvar_servidor.strip().rstrip("/")
+        if "://" not in server:  # nome do Tailscale Serve (*.ts.net) é sempre HTTPS
+            server = ("https://" if server.split(":")[0].endswith(".ts.net") else "http://") + server
+        CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CONFIG_FILE.write_text(json.dumps({"servidor": server}), encoding="utf-8")
+        notice(f"servidor padrão: {server}", "ok")
+        return 0
+
+    client = Client(args.servidor or os.environ.get("DISTOPIA_SERVER_URL") or _saved_server() or DEFAULT_SERVER)
     try:
         user = client.me() or client.login()
         if args.mensagem:
