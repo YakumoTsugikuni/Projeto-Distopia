@@ -96,6 +96,10 @@ class PasswordBody(BaseModel):
     password: str = Field(max_length=256)
 
 
+class AdminBody(BaseModel):
+    is_admin: bool
+
+
 class OwnPasswordBody(BaseModel):
     current_password: str = Field(max_length=256)
     new_password: str = Field(max_length=256)
@@ -193,6 +197,18 @@ def reset_user_password(user_id: str, body: PasswordBody, admin: dict = Depends(
         raise HTTPException(422, str(exc)) from exc
     auth.drop_sessions(user_id)
     return {"ok": True}
+
+
+@app.post("/api/users/{user_id}/admin")
+def set_user_admin(user_id: str, body: AdminBody, admin: dict = Depends(auth.require_admin)):
+    """Torna administradora ou volta a conta comum. Nunca a própria conta: assim sempre
+    sobra pelo menos um administrador (quem fez a mudança)."""
+    if user_id == admin["id"]:
+        raise HTTPException(400, "Você não pode mudar o papel da própria conta.")
+    if not storage.set_admin(user_id, body.is_admin):
+        raise HTTPException(404, "Conta não encontrada")
+    # Sem derrubar sessões: current_user relê a conta a cada requisição, então vale na hora.
+    return storage.get_user(user_id)
 
 
 @app.delete("/api/users/{user_id}")

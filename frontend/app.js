@@ -1112,6 +1112,7 @@ function userRow(user) {
   row.append(reset);
 
   if (user.id !== state.user.id) {
+    row.append(adminToggle(user));
     row.append(
       confirmButton(
         `Remover a conta ${user.username}`,
@@ -1124,6 +1125,42 @@ function userRow(user) {
     );
   }
   return row;
+}
+
+// Tornar administrador / voltar a conta comum. Dois cliques, como o remover: dar
+// administrador libera arquivos do PC, autorizações, MCP e a gestão de contas.
+function adminToggle(user) {
+  const label = user.is_admin ? "Remover admin" : "Tornar admin";
+  const button = el("button", "btn-icon", label);
+  button.type = "button";
+  button.title = user.is_admin
+    ? `Voltar ${user.username} a conta comum`
+    : `Tornar ${user.username} administrador: acessa arquivos do PC, autoriza ações e gerencia contas`;
+  let timer = 0;
+  button.addEventListener("click", async () => {
+    if (!button.classList.contains("armed")) {
+      button.classList.add("armed");
+      button.textContent = "Confirmar?";
+      timer = setTimeout(() => {
+        button.classList.remove("armed");
+        button.textContent = label;
+      }, 3000);
+      return;
+    }
+    clearTimeout(timer);
+    button.disabled = true;
+    const response = await jsonRequest(`/api/users/${encodeURIComponent(user.id)}/admin`, { is_admin: !user.is_admin });
+    if (response.status === 401) return showLogin();
+    if (!response.ok) {
+      button.disabled = false;
+      button.classList.remove("armed");
+      button.textContent = label;
+      button.title = await responseMessage(response, "Não foi possível mudar o papel da conta.");
+      return;
+    }
+    await loadUsers();
+  });
+  return button;
 }
 
 async function loadUsers() {

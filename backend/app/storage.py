@@ -168,6 +168,12 @@ def set_password_hash(user_id: str, password_hash: str) -> bool:
     return cur.rowcount > 0
 
 
+def set_admin(user_id: str, is_admin: bool) -> bool:
+    with _db() as db:
+        cur = db.execute("UPDATE users SET is_admin = ? WHERE id = ?", (int(is_admin), user_id))
+    return cur.rowcount > 0
+
+
 def delete_user(user_id: str) -> bool:
     with _db() as db:  # conversas, mensagens e registros de documentos saem em cascata
         cur = db.execute("DELETE FROM users WHERE id = ?", (user_id,))
