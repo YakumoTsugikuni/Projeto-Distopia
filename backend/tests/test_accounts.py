@@ -92,6 +92,35 @@ class AccountManagementTest(AccountsCase):
         self.assertEqual(post({"username": "ADMIN", "password": SENHA}), 422)  # repetido (sem diferenciar caixa)
         self.assertEqual(self.admin.delete(f"/api/users/{ADMIN['id']}").status_code, 400)  # a própria conta
 
+    def test_admin_can_promote_and_demote_other_accounts(self):
+        created = self.admin.post("/api/users", json={"username": "promovida", "password": SENHA}).json()
+        set_admin = lambda client, user_id, value: client.post(  # noqa: E731
+            f"/api/users/{user_id}/admin", json={"is_admin": value}
+        )
+        with TestClient(app) as other:
+            self.assertEqual(other.post("/api/login", json={"username": "promovida", "password": SENHA}).status_code, 200)
+            self.assertEqual(other.get("/api/users").status_code, 403)
+
+            # Conta comum não promove ninguém, nem a si mesma.
+            self.assertEqual(set_admin(self.ana, created["id"], True).status_code, 403)
+            self.assertEqual(set_admin(self.ana, self.ana_id, True).status_code, 403)
+
+            promoted = set_admin(self.admin, created["id"], True)
+            self.assertEqual(promoted.status_code, 200)
+            self.assertTrue(promoted.json()["is_admin"])
+            # Vale na sessão já aberta, sem novo login.
+            self.assertEqual(other.get("/api/users").status_code, 200)
+            self.assertTrue(other.get("/api/me").json()["user"]["is_admin"])
+
+            # Ninguém muda o próprio papel: sempre sobra quem fez a mudança como administrador.
+            self.assertEqual(set_admin(other, created["id"], False).status_code, 400)
+            self.assertEqual(set_admin(self.admin, ADMIN["id"], False).status_code, 400)
+
+            self.assertEqual(set_admin(other, created["id"] + "x", True).status_code, 404)
+            self.assertEqual(set_admin(self.admin, created["id"], False).status_code, 200)
+            self.assertEqual(other.get("/api/users").status_code, 403)
+        self.admin.delete(f"/api/users/{created['id']}")
+
     def test_passwords_are_hashed_and_changeable(self):
         stored = storage.get_password_hash(self.ana_id)
         self.assertTrue(stored.startswith("scrypt:"))

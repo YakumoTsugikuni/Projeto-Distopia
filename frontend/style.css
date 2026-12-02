@@ -190,6 +190,8 @@ button:disabled { cursor: default; opacity: 0.45; }
   animation: arm var(--t-med) var(--ease-out);
 }
 .delete.armed:hover:not(:disabled) { background: var(--c-red-hi); color: var(--c-white); }
+/* Tornar/remover admin à espera do segundo clique. */
+.row .btn-icon.armed:not(.delete) { background: var(--c-red); color: var(--c-white); font-weight: 600; }
 @keyframes arm { from { opacity: 0.4; transform: scaleX(0.85); } }
 
 /* ---------- 4. Campos ---------- */
