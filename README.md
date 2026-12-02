@@ -199,7 +199,10 @@ Com a raiz do projeto no PATH do usuário, funciona de qualquer pasta:
 distopia                          # conversa interativa (/ajuda mostra os comandos)
 distopia "o que tem no desktop?"  # uma pergunta só
 distopia --servidor http://cagatronco2000   # outro servidor (ou a variável DISTOPIA_SERVER_URL)
+distopia --salvar-servidor http://cagatronco2000   # grava o servidor padrão deste computador
 ```
+
+Em outro computador, sem clonar o projeto, veja "Um amigo usando a Distopia pelo terminal" em Acesso remoto.
 
 Na primeira vez pede usuário e senha. Depois a sessão fica salva em
 `%LOCALAPPDATA%\Distopia\cli-sessao.json` (só o cookie, nunca a senha) até o servidor reiniciar ou você
@@ -249,6 +252,47 @@ servidor. Os arquivos de compilação ficam em `%LOCALAPPDATA%\Distopia\build` (
 
 - **Cloudflare Tunnel:** `cloudflared tunnel --url http://localhost:8000` (o servidor pode continuar em `127.0.0.1`).
 - **Rede local:** defina `DISTOPIA_HOST=0.0.0.0` no `.env`. Pela LAN o tráfego é HTTP sem criptografia.
+- **Tailscale:** veja abaixo.
+
+### Um amigo usando a Distopia pelo terminal (Tailscale)
+
+O amigo instala só o cliente de terminal; o modelo, o banco e as ferramentas continuam neste PC.
+
+**No servidor (você), uma vez:**
+
+1. **Publicar na tailnet.** Com o servidor rodando em `127.0.0.1:8000` (o padrão, sem mexer no `.env`):
+
+   ```powershell
+   tailscale serve --bg 8000
+   ```
+
+   A Distopia passa a responder em `https://<nome-do-pc>.<sua-tailnet>.ts.net` (o comando mostra o
+   endereço), com HTTPS, só para quem está na tailnet: nada abre na rede local nem no firewall do
+   Windows. Se o Tailscale pedir, ative HTTPS no painel (DNS → HTTPS Certificates). Para desfazer:
+   `tailscale serve --https=443 off`.
+2. **Compartilhar só este PC.** No painel do Tailscale (Machines), menu `…` deste PC → **Share** →
+   copie o link de convite e mande para o amigo. Ele enxerga só esta máquina, não o resto da sua rede.
+3. **Criar a conta dele.** Na Distopia, como administrador: painel da conta → criar conta. Conta comum
+   conversa e usa os próprios documentos, mas não mexe em arquivos deste PC nem autoriza ações.
+
+**No computador do amigo:**
+
+1. Instalar o Tailscale, entrar com a conta dele e aceitar o convite.
+2. Instalar o Git (o pipx baixa o cliente direto do GitHub), o Python 3.10+ e o pipx (`python -m pip install --user pipx` e `python -m pipx ensurepath`;
+   feche e abra o terminal).
+3. Instalar o cliente e gravar o endereço do servidor:
+
+   ```bash
+   pipx install "git+https://github.com/YakumoTsugikuni/Projeto-Distopia#subdirectory=backend"
+   distopia --salvar-servidor https://<nome-do-pc>.<sua-tailnet>.ts.net
+   distopia
+   ```
+
+   Na primeira vez pede usuário e senha. Para atualizar quando o cliente mudar: `pipx upgrade distopia-cli`.
+
+Problemas comuns: "Servidor fora do ar" é o Tailscale desligado em um dos lados, o PC do servidor
+dormindo ou o `tailscale serve` desfeito. As tentativas de login erradas contam para todos: 5 erros
+seguidos bloqueiam o login por 5 minutos, inclusive o seu.
 
 ## Adicionando uma ferramenta
 

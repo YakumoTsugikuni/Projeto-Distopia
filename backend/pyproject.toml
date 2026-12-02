@@ -1,0 +1,20 @@
+# Empacota SÓ o cliente de terminal (distopia_cli.py), para instalar em outro computador:
+#   pipx install "git+https://github.com/YakumoTsugikuni/Projeto-Distopia#subdirectory=backend"
+# O servidor (pasta app/) não entra no pacote e continua rodando com requirements.txt.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "distopia-cli"
+version = "0.1.0"
+description = "Distopia no terminal: cliente do servidor da Distopia"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27"]
+
+[project.scripts]
+distopia = "distopia_cli:main"
+
+[tool.setuptools]
+py-modules = ["distopia_cli"]
+packages = []
