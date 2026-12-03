@@ -10,13 +10,13 @@ import logging
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..rag.retriever import format_context, search_docs
+from ..rag.retriever import DEFAULT_MAX_CHARS, format_context, search_docs
 from .context import ToolContext
 from .sandbox import ToolError
 
 log = logging.getLogger("distopia.tools")
 
-TOP_K = 4
+TOP_K = 4  # padrão sem Tipo de Esforço; o esforço define o seu (ToolContext.rag_top_k)
 
 
 class Args(BaseModel):
@@ -37,7 +37,8 @@ async def run(args: Args, context: ToolContext) -> str:
             args.consulta,
             owner_id=context.user_id,
             conversation_id=context.conversation_id,
-            top_k=TOP_K,
+            top_k=context.rag_top_k or TOP_K,
+            max_chars=context.rag_max_chars or DEFAULT_MAX_CHARS,
         )
     except Exception as exc:  # Ollama fora do ar, modelo de embedding ausente, índice indisponível
         log.warning("Busca nos documentos falhou: %s", exc)

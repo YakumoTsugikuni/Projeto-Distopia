@@ -30,6 +30,7 @@ backend/
     storage.py           contas, conversas e registro de documentos em SQLite (%LOCALAPPDATA%\Distopia\distopia.db)
     chat.py              um turno: histórico do banco -> agente -> gravação (e agenda o resumo)
     memory.py            resumo automático do início de conversas longas
+    modes.py             Tipos de Esforço e Tipos de Retorno (num_ctx, num_predict, ferramentas, RAG)
     mcp_client.py        servidores MCP externos (mcp.json) viram ferramentas da Distopia
     mcp_server.py        a Distopia como servidor MCP (stdio) para Claude Code, VS Code etc.
     documents.py         upload: arquivo em disco + registro + vetores; remoção; migração dos antigos
@@ -82,6 +83,33 @@ A pasta dos modelos é definida nas **configurações do app do Ollama** ("Model
   e o histórico completo continua visível na interface.
 - A busca nos documentos descarta trechos muito menos relevantes que o melhor, emenda trechos
   vizinhos do mesmo arquivo e limita o resultado a ~3.000 caracteres.
+
+## Esforço e Retorno
+
+Dois seletores abaixo do campo de mensagem, independentes entre si (`app/modes.py`):
+
+| Esforço | `num_ctx` | Ferramentas e documentos | Passos do agente |
+|---|---|---|---|
+| Baixo | 4096 | nenhuma (responde com o que sabe) | 1 |
+| Médio | 8192 | todas as da conta; RAG com 3 trechos (~2.000 caracteres) | 3 |
+| Alto (padrão) | `DISTOPIA_NUM_CTX` | todas; RAG com 6 trechos (~4.500 caracteres) | 5 |
+
+| Retorno | `num_predict` | Estilo |
+|---|---|---|
+| Resumo | 250 | curto, em tópicos |
+| Conversa (padrão) | `DISTOPIA_NUM_PREDICT` (700) | o da persona, sem nota extra |
+| Projetos | 4096 | completo: código inteiro, seções |
+| Historiador | escolhido (100 a 8192) | aprofundado |
+
+- A nota de formato vai no fim da sua mensagem, só no pedido ao modelo (não no banco nem na tela).
+  Não é uma mensagem `system`: no Ollama ela substituiria o SYSTEM do Modelfile.
+- Se a resposta pedida não couber no contexto do esforço, o teto é reduzido e a interface mostra o
+  "teto efetivo" (ex.: Médio + Historiador 8192 = ~4.500).
+- Trocar de esforço muda o `num_ctx`: a primeira mensagem depois da troca espera o Ollama recarregar
+  o modelo (alguns segundos). O Alto usa o mesmo `num_ctx` do pré-aquecimento.
+- A escolha fica salva na conta (`GET`/`PUT /api/me/preferences`) e vale em qualquer dispositivo; o
+  `/api/chat` aceita `effort_level`, `response_mode` e `custom_max_tokens` por mensagem. Clientes que
+  não os enviam (a CLI, por exemplo) usam o que está salvo na conta.
 
 ## Contas
 

@@ -34,6 +34,8 @@ const state = {
   abort: null, // AbortController da resposta em andamento
   follow: true, // a rolagem acompanha o fim da conversa
   smoothing: false,
+  // Tipo de Esforço e Tipo de Retorno das próximas mensagens (ver backend/app/modes.py).
+  modes: { effort_level: "high", response_mode: "conversa", custom_max_tokens: 1500 },
 };
 // Distância até o fim de cada conversa, para voltar ao mesmo ponto de leitura.
 const scrollMemory = new Map();
@@ -461,6 +463,9 @@ async function showChat(me) {
   $("user-initial").textContent = me.user.username.slice(0, 1).toUpperCase();
   $("user-role").textContent = me.user.is_admin ? "administrador" : "conta comum";
   $("admin-section").hidden = !me.user.is_admin;
+  // As preferências salvas na conta valem em qualquer dispositivo; o localStorage
+  // só cobre o caso de o servidor não as informar.
+  applyModes(me.preferences || readStoredModes());
   setPhase("idle");
   setUploadStatus("");
   resetChat();
@@ -1250,6 +1255,85 @@ $("new-user-form").addEventListener("submit", async (event) => {
   await loadUsers();
 });
 
+/* ---------- Esforço e Retorno ---------- */
+
+const MODES_KEY = "distopia.modes";
+const MIN_TOKENS = 100;
+const MAX_TOKENS = 8192;
+const effortSelect = $("effort-level");
+const responseSelect = $("response-mode");
+const tokensInput = $("custom-max-tokens");
+
+function readStoredModes() {
+  try {
+    return JSON.parse(localStorage.getItem(MODES_KEY) || "null") || {};
+  } catch {
+    return {};
+  }
+}
+
+function clampTokens(value) {
+  const number = Math.round(Number(value));
+  if (!Number.isFinite(number)) return state.modes.custom_max_tokens;
+  return Math.min(MAX_TOKENS, Math.max(MIN_TOKENS, number));
+}
+
+function applyModes(prefs) {
+  const modes = state.modes;
+  if ([...effortSelect.options].some((o) => o.value === prefs.effort_level)) modes.effort_level = prefs.effort_level;
+  if ([...responseSelect.options].some((o) => o.value === prefs.response_mode)) modes.response_mode = prefs.response_mode;
+  if (prefs.custom_max_tokens != null) modes.custom_max_tokens = clampTokens(prefs.custom_max_tokens);
+  effortSelect.value = modes.effort_level;
+  responseSelect.value = modes.response_mode;
+  tokensInput.value = String(modes.custom_max_tokens);
+  $("custom-tokens-field").hidden = modes.response_mode !== "historiador";
+  showModeNote(null);
+}
+
+let saveModesTimer = 0;
+function saveModes() {
+  try {
+    localStorage.setItem(MODES_KEY, JSON.stringify(state.modes));
+  } catch {
+    // Navegador sem armazenamento: a preferência continua salva no servidor.
+  }
+  clearTimeout(saveModesTimer);
+  saveModesTimer = setTimeout(() => {
+    jsonRequest("/api/me/preferences", state.modes, "PUT").catch(() => {});
+  }, 400);
+}
+
+// O servidor reduz o teto se a resposta não couber no contexto do esforço escolhido.
+function showModeNote(turn) {
+  const note = $("mode-note");
+  const wanted = { resumo: 250, projetos: 4096, historiador: state.modes.custom_max_tokens }[turn?.response_mode];
+  if (!turn || !wanted || turn.num_predict >= wanted) {
+    note.hidden = true;
+    return;
+  }
+  note.textContent = `teto efetivo ${turn.num_predict}`;
+  note.title = `O esforço ${effortSelect.selectedOptions[0]?.textContent || ""} usa ${turn.num_ctx} tokens de contexto: a resposta ficou limitada a ${turn.num_predict} tokens. Suba o esforço para liberar mais.`;
+  note.hidden = false;
+}
+
+effortSelect.addEventListener("change", () => {
+  state.modes.effort_level = effortSelect.value;
+  showModeNote(null);
+  saveModes();
+});
+responseSelect.addEventListener("change", () => {
+  state.modes.response_mode = responseSelect.value;
+  $("custom-tokens-field").hidden = responseSelect.value !== "historiador";
+  showModeNote(null);
+  saveModes();
+});
+tokensInput.addEventListener("change", () => {
+  state.modes.custom_max_tokens = clampTokens(tokensInput.value);
+  tokensInput.value = String(state.modes.custom_max_tokens);
+  showModeNote(null);
+  saveModes();
+});
+
 /* ---------- Chat ---------- */
 
 function setGenerating(controller) {
@@ -1360,6 +1444,7 @@ async function sendMessage(text, controller) {
   const handle = (event) => {
     if (event.type === "conversation") {
       state.id = event.id;
+      showModeNote(event.turn);
       setTitle(event.title || "Nova conversa");
       history.replaceState(null, "", `#/c/${event.id}`); // não dispara hashchange
       loadConversations();
@@ -1417,7 +1502,7 @@ async function sendMessage(text, controller) {
 
   try {
     const response = await jsonRequest(
-      "/api/chat", { conversation_id: state.id, message: text }, "POST", controller.signal
+      "/api/chat", { conversation_id: state.id, message: text, ...state.modes }, "POST", controller.signal
     );
     if (response.status === 401) return showLogin();
     if (!response.ok) {

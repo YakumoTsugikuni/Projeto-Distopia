@@ -13,3 +13,6 @@ class ToolContext:
     conversation_id: str | None = None
     # Documentos que esta conta pode buscar aqui (Biblioteca + anexos da conversa).
     document_names: tuple[str, ...] = ()
+    # Profundidade da busca nos documentos, conforme o Tipo de Esforço (modes.py).
+    rag_top_k: int = 4
+    rag_max_chars: int = 3000

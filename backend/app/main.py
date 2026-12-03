@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, confirmations, documents, mcp_client, ollama_client, storage
+from . import auth, confirmations, documents, mcp_client, modes, ollama_client, storage
 from .chat import run_turn
 from .config import FRONTEND_DIR, settings
 from .ollama_client import OllamaError
@@ -155,7 +155,43 @@ def me(user: dict = Depends(auth.current_user)):
     return {
         "model": settings.model,
         "user": {"id": user["id"], "username": user["username"], "is_admin": user["is_admin"]},
+        "preferences": _preferences(user["id"]),
     }
+
+
+# ---------- Tipo de Esforço e Tipo de Retorno (ver modes.py) ----------
+
+
+class PreferencesBody(BaseModel):
+    # Todos opcionais: só o que vier é gravado. Valem para esta conta, em qualquer cliente.
+    effort_level: modes.EffortLevel | None = None
+    response_mode: modes.ResponseMode | None = None
+    custom_max_tokens: int | None = Field(
+        default=None, ge=modes.MIN_CUSTOM_MAX_TOKENS, le=modes.MAX_CUSTOM_MAX_TOKENS
+    )
+
+
+def _preferences(user_id: str) -> dict:
+    """Preferências salvas, com os padrões no lugar do que nunca foi escolhido."""
+    saved = storage.get_preferences(user_id)
+    return {
+        "effort_level": saved["effort_level"] if saved["effort_level"] in modes.EFFORTS else modes.DEFAULT_EFFORT,
+        "response_mode": (
+            saved["response_mode"] if saved["response_mode"] in modes.RESPONSES else modes.DEFAULT_RESPONSE
+        ),
+        "custom_max_tokens": modes.clamp_custom_tokens(saved["custom_max_tokens"]),
+    }
+
+
+@app.get("/api/me/preferences")
+def get_preferences(user: dict = Depends(auth.current_user)):
+    return _preferences(user["id"])
+
+
+@app.put("/api/me/preferences")
+def set_preferences(body: PreferencesBody, user: dict = Depends(auth.current_user)):
+    storage.set_preferences(user["id"], **body.model_dump(exclude_none=True))
+    return _preferences(user["id"])
 
 
 @app.post("/api/me/password")
@@ -234,6 +270,13 @@ class ChatBody(BaseModel):
     # não consegue forjar turnos anteriores, instruções ou resultados de ferramentas.
     conversation_id: str | None = Field(default=None, max_length=64)  # None cria uma conversa
     message: str = Field(min_length=1, max_length=32_000)
+    # Opcionais (clientes antigos não os enviam): o que faltar vem das preferências
+    # salvas da conta e, sem elas, dos padrões (esforço alto, retorno conversa).
+    effort_level: modes.EffortLevel | None = None
+    response_mode: modes.ResponseMode | None = None
+    custom_max_tokens: int | None = Field(
+        default=None, ge=modes.MIN_CUSTOM_MAX_TOKENS, le=modes.MAX_CUSTOM_MAX_TOKENS
+    )
 
 
 class RenameBody(BaseModel):
@@ -301,11 +344,24 @@ async def chat(body: ChatBody, request: Request, user: dict = Depends(auth.curre
     if conversation is None:
         raise HTTPException(404, "Conversa não encontrada")
     client: httpx.AsyncClient = request.app.state.http
+    saved = await anyio.to_thread.run_sync(_preferences, user["id"])
+    options = modes.resolve(
+        body.effort_level or saved["effort_level"],
+        body.response_mode or saved["response_mode"],
+        body.custom_max_tokens or saved["custom_max_tokens"],
+    )
+    # O que valeu de fato neste turno (o teto pode ter sido reduzido para caber no contexto).
+    turn = {
+        "effort_level": options.effort_level,
+        "response_mode": options.response_mode,
+        "num_ctx": options.num_ctx,
+        "num_predict": options.num_predict,
+    }
 
     async def events():
-        yield json.dumps({"type": "conversation", **conversation}, ensure_ascii=False) + "\n"
+        yield json.dumps({"type": "conversation", **conversation, "turn": turn}, ensure_ascii=False) + "\n"
         try:
-            async for event in run_turn(client, conversation["id"], user):
+            async for event in run_turn(client, conversation["id"], user, options):
                 yield json.dumps(event, ensure_ascii=False) + "\n"
         except httpx.ConnectError:
             yield _error(f"Não foi possível conectar ao Ollama em {settings.ollama_url}.")

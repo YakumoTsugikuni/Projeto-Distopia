@@ -160,6 +160,30 @@
           </button>
         </div>
         <div class="composer-meta">
+          <div class="turn-modes" role="group" aria-label="Esforço e retorno das respostas">
+            <label class="mode" title="Esforço: quanto contexto, ferramentas e busca nos documentos a Distopia usa. Trocar recarrega o modelo na próxima mensagem (alguns segundos).">
+              <span>Esforço</span>
+              <select id="effort-level">
+                <option value="low">Baixo</option>
+                <option value="medium">Médio</option>
+                <option value="high">Alto</option>
+              </select>
+            </label>
+            <label class="mode" title="Retorno: tamanho e estilo da resposta.">
+              <span>Retorno</span>
+              <select id="response-mode">
+                <option value="resumo">Resumo</option>
+                <option value="conversa">Conversa</option>
+                <option value="projetos">Projetos</option>
+                <option value="historiador">Historiador</option>
+              </select>
+            </label>
+            <label id="custom-tokens-field" class="mode" title="Teto de tokens da resposta no modo Historiador (100 a 8192)." hidden>
+              <input id="custom-max-tokens" type="number" min="100" max="8192" step="1" inputmode="numeric" aria-label="Tokens de saída">
+              <span>tokens</span>
+            </label>
+            <span id="mode-note" class="mode-note" role="status" hidden></span>
+          </div>
           <span class="hint"><kbd>Enter</kbd> envia <kbd>Shift</kbd>+<kbd>Enter</kbd> quebra linha</span>
           <span id="input-count" class="count" aria-live="off"></span>
         </div>
