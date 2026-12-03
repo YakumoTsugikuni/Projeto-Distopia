@@ -32,9 +32,18 @@ async def warm_up(client: httpx.AsyncClient) -> None:
 
 
 async def chat_stream(
-    client: httpx.AsyncClient, messages: list[dict], tools: list[dict]
+    client: httpx.AsyncClient,
+    messages: list[dict],
+    tools: list[dict],
+    *,
+    num_ctx: int | None = None,
+    num_predict: int | None = None,
 ) -> AsyncIterator[dict]:
-    """Envia a conversa e produz cada fragmento NDJSON da resposta."""
+    """Envia a conversa e produz cada fragmento NDJSON da resposta.
+
+    num_ctx e num_predict vêm do Esforço e do Retorno do turno (modes.py); sem
+    eles, valem os da configuração.
+    """
     payload = {
         "model": settings.model,
         "messages": messages,
@@ -42,9 +51,9 @@ async def chat_stream(
         "stream": True,
         "keep_alive": settings.keep_alive,
         "options": {
-            "num_ctx": settings.num_ctx,
+            "num_ctx": num_ctx or settings.num_ctx,
             "temperature": settings.temperature,
-            "num_predict": settings.num_predict,
+            "num_predict": num_predict or settings.num_predict,
         },
     }
     if settings.think is not None:

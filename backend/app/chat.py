@@ -7,14 +7,21 @@ from collections.abc import AsyncIterator
 import anyio
 import httpx
 
-from . import agent, memory, storage
+from . import agent, memory, modes, storage
 from .tools.context import ToolContext
 
 log = logging.getLogger("distopia.chat")
 
 
-async def run_turn(client: httpx.AsyncClient, conversation_id: str, user: dict) -> AsyncIterator[dict]:
+async def run_turn(
+    client: httpx.AsyncClient,
+    conversation_id: str,
+    user: dict,
+    options: modes.TurnOptions | None = None,
+) -> AsyncIterator[dict]:
     """Repassa os eventos do agente e persiste texto e ferramentas.
+
+    `options` traz o Tipo de Esforço e o Tipo de Retorno do turno (modes.resolve).
 
     A mensagem do usuário já deve estar gravada e a posse da conversa por
     `user` já verificada. Se o stream for interrompido (cliente desconectou,
@@ -24,6 +31,7 @@ async def run_turn(client: httpx.AsyncClient, conversation_id: str, user: dict) 
     ferramenta `buscar_documentos`, que o modelo aciona quando a pergunta pede.
     Aqui só se informa ao agente de quem é o turno e quais documentos existem.
     """
+    options = options or modes.resolve()
     history = await anyio.to_thread.run_sync(storage.context_messages, conversation_id)
     names = await anyio.to_thread.run_sync(storage.document_names, user["id"], conversation_id)
     context = ToolContext(
@@ -31,6 +39,8 @@ async def run_turn(client: httpx.AsyncClient, conversation_id: str, user: dict) 
         is_admin=user["is_admin"],
         conversation_id=conversation_id,
         document_names=tuple(names),
+        rag_top_k=options.rag_top_k,
+        rag_max_chars=options.rag_max_chars,
     )
 
     segment = ""  # texto do assistente ainda não gravado
@@ -45,7 +55,7 @@ async def run_turn(client: httpx.AsyncClient, conversation_id: str, user: dict) 
             storage.add_message(conversation_id, "assistant", text, meta)
 
     try:
-        async for event in agent.run(client, history, context):
+        async for event in agent.run(client, history, context, options):
             kind = event["type"]
             if kind == "token":
                 segment += event["text"]
@@ -72,4 +82,4 @@ async def run_turn(client: httpx.AsyncClient, conversation_id: str, user: dict) 
             log.exception("Falha ao gravar a resposta da conversa %s", conversation_id)
         else:
             if finished:  # conversa longa: resume o início em segundo plano
-                memory.schedule(client, conversation_id)
+                memory.schedule(client, conversation_id, options.num_ctx, options.history_chars)

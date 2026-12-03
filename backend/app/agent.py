@@ -7,25 +7,26 @@ from collections.abc import AsyncIterator
 
 import httpx
 
-from . import confirmations, honesty, tools
+from . import confirmations, honesty, modes, tools
 from .config import settings
 from .ollama_client import chat_stream
 from .tools import intent
 from .tools.context import ToolContext
 from .tools.sandbox import ToolError, invented_name
 
-MAX_STEPS = 5  # limite de idas e voltas modelo<->ferramentas por mensagem
+MAX_STEPS = 5  # limite de idas e voltas modelo<->ferramentas no esforço alto (ver modes.py)
 # Ferramentas que criam algo com um nome: o nome tem de vir do pedido do usuário.
 CREATES_NAMED = {"criar_arquivo", "criar_pasta"}
 
 
-def trim_history(messages: list[dict]) -> list[dict]:
-    """Mantém as mensagens mais recentes que cabem em ~metade do contexto.
+def trim_history(messages: list[dict], budget_chars: int | None = None) -> list[dict]:
+    """Mantém as mensagens mais recentes que cabem no orçamento do histórico.
 
-    Estimativa conservadora de 4 caracteres por token; a outra metade fica
-    para o prompt de sistema, as ferramentas e a resposta.
+    Padrão: ~metade do contexto (4 caracteres por token); a outra metade fica
+    para o prompt de sistema, as ferramentas e a resposta. Com Esforço e Retorno,
+    o orçamento vem de modes.resolve (`history_chars`).
     """
-    budget = settings.num_ctx * 2
+    budget = budget_chars if budget_chars is not None else settings.num_ctx * 2
     kept: list[dict] = []
     for message in reversed(messages):
         budget -= len(message["content"])
@@ -64,10 +65,11 @@ class _TextStream:
     fica retida até o fim da resposta; aí `finish()` decide se era chamada.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, parse_calls: bool = True) -> None:
         self.content = ""
         self.emitted = 0
         self.held_from: int | None = None
+        self.parse_calls = parse_calls  # False: sem ferramentas no turno, tudo é texto
 
     def feed(self, text: str) -> str:
         """Acrescenta texto e devolve o trecho que já pode ir para a tela."""
@@ -95,7 +97,7 @@ class _TextStream:
         """(texto restante para a tela, chamadas encontradas no bloco retido)."""
         if self.held_from is not None:
             tail = self.content[self.held_from :]
-            calls = _parse_text_tool_calls(tail)
+            calls = _parse_text_tool_calls(tail) if self.parse_calls else []
             if calls:
                 self.content = self.content[: self.held_from].rstrip()
                 return "", calls
@@ -198,21 +200,31 @@ def _last_document_query(messages: list[dict]) -> str | None:
 
 
 async def run(
-    client: httpx.AsyncClient, history: list[dict], context: ToolContext | None = None
+    client: httpx.AsyncClient,
+    history: list[dict],
+    context: ToolContext | None = None,
+    options: modes.TurnOptions | None = None,
 ) -> AsyncIterator[dict]:
     """Produz eventos para o frontend:
     token, retract (descarta o texto desde a última ferramenta), tool_call, confirm_request,
     tool_result, truncated, done, error.
 
     `context` diz de quem é o turno. Sem ele nenhuma ferramenta é oferecida nem executada.
+    `options` traz o Esforço e o Retorno do turno (modes.resolve); sem ele, valem os padrões.
     """
     context = context or ToolContext()
-    messages = trim_history(history)
+    options = options or modes.resolve()
+    messages = trim_history(history, options.history_chars)
     # O modelo só fica sabendo das ferramentas que esta conta pode usar; a
     # permissão é conferida de novo na execução (tools.prepare / tools.run).
-    schemas = tools.ollama_schemas(context)
+    # No esforço baixo não há ferramenta nenhuma (nem a busca nos documentos).
+    schemas = tools.ollama_schemas(context) if options.tools else []
     forced = _forced_call(messages, schemas, context)
     request = messages[-1]["content"] if messages and messages[-1]["role"] == "user" else ""
+    if request and options.directive:
+        # Nota de formato só no pedido ao modelo: `request` (intenção, nomes, travas)
+        # continua sendo o texto do usuário, e o banco não vê a nota.
+        messages[-1] = {**messages[-1], "content": modes.with_directive(request, options.directive)}
     # Para as travas de honestidade (honesty.py): há ferramenta de ação? alguma foi tentada? deu certo?
     actions = tuple(
         name
@@ -222,15 +234,19 @@ async def run(
     offers_action = bool(actions)
     attempted = acted = retried = False
 
-    for _ in range(MAX_STEPS):
+    for _ in range(options.max_steps):
         content = ""
         calls: list[dict] = []
         truncated = False
         streaming: bool | None = None  # None = ainda não decidido
-        stream = _TextStream()
+        stream = _TextStream(parse_calls=options.tools)
         if forced:  # pedido inequívoco (listar pasta, perguntar a um documento): o backend chama, o modelo só responde
             calls, forced = forced, None
-        async for chunk in (_no_chunks() if calls else chat_stream(client, messages, schemas)):
+        async for chunk in (
+            _no_chunks()
+            if calls
+            else chat_stream(client, messages, schemas, num_ctx=options.num_ctx, num_predict=options.num_predict)
+        ):
             message = chunk.get("message") or {}
             if text := message.get("content"):
                 content += text
@@ -241,7 +257,8 @@ async def run(
                         yield {"type": "token", "text": ready}
                 elif streaming and (ready := stream.feed(text)):
                     yield {"type": "token", "text": ready}
-            calls.extend(message.get("tool_calls") or [])
+            if options.tools:  # sem ferramentas oferecidas, nenhuma chamada é aceita
+                calls.extend(message.get("tool_calls") or [])
             truncated = chunk.get("done_reason") == "length"
 
         if streaming:
@@ -254,13 +271,13 @@ async def run(
                 content = stream.content
 
         if not calls and not streaming and content:
-            calls = _parse_text_tool_calls(content)
+            calls = _parse_text_tool_calls(content) if options.tools else []
             if calls:
                 content = ""
             else:  # resposta embrulhada em ferramenta inventada, ou texto que só parecia JSON
                 yield {"type": "token", "text": _unwrap_invented_tool(content) or content}
 
-        if not calls and streaming and (named := _parse_named_call(content)):
+        if not calls and streaming and options.tools and (named := _parse_named_call(content)):
             # Já foi para a tela como texto: retira e executa como a chamada que é.
             yield {"type": "retract"}
             calls, content = named, ""

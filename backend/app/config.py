@@ -85,9 +85,9 @@ def load_settings() -> Settings:
         temperature=float(get("DISTOPIA_TEMPERATURE", "0.3")),
         # Mantém o modelo carregado na VRAM entre mensagens (evita recarga de ~10 s).
         keep_alive=get("DISTOPIA_KEEP_ALIVE", "30m"),
-        # Teto de tokens por resposta: mantém o estilo curto e evita respostas
-        # intermináveis. Folga suficiente para o conteúdo de um criar_arquivo.
-        num_predict=int(get("DISTOPIA_NUM_PREDICT", "1024")),
+        # Teto de tokens do Tipo de Retorno "conversa" (o padrão). Os outros modos
+        # têm teto próprio (ver modes.py); para criar arquivos longos, use "projetos".
+        num_predict=int(get("DISTOPIA_NUM_PREDICT", "700")),
         # Carrega o modelo na VRAM ao iniciar, para a 1ª resposta não esperar a carga.
         prewarm=get("DISTOPIA_PREWARM", "1").lower() not in ("0", "false", "no"),
         # "Modo pensamento" de modelos que o têm (qwen3…): vazio = padrão do modelo e nada é

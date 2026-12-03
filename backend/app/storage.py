@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from .config import settings
 
 DB_PATH = settings.data_dir / "distopia.db"
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 TITLE_MAX = 60
 
 _SCHEMA_V1 = """
@@ -72,6 +72,18 @@ ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT '';
 ALTER TABLE conversations ADD COLUMN summary_upto INTEGER NOT NULL DEFAULT 0;
 """
 
+# v4: preferências de Tipo de Esforço e Tipo de Retorno, uma linha por conta.
+# Valores fora da lista conhecida são tratados como ausentes (modes.resolve).
+_MIGRATION_V4 = """
+CREATE TABLE user_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    effort_level TEXT,
+    response_mode TEXT,
+    custom_max_tokens INTEGER,
+    updated_at REAL NOT NULL
+);
+"""
+
 
 @contextmanager
 def _db() -> Iterator[sqlite3.Connection]:
@@ -92,7 +104,7 @@ def init() -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")  # leituras não bloqueiam a escrita
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        for target, script in ((1, _SCHEMA_V1), (2, _MIGRATION_V2), (3, _MIGRATION_V3)):
+        for target, script in ((1, _SCHEMA_V1), (2, _MIGRATION_V2), (3, _MIGRATION_V3), (4, _MIGRATION_V4)):
             if version < target:
                 conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {target};\nCOMMIT;")
                 version = target
@@ -178,6 +190,35 @@ def delete_user(user_id: str) -> bool:
     with _db() as db:  # conversas, mensagens e registros de documentos saem em cascata
         cur = db.execute("DELETE FROM users WHERE id = ?", (user_id,))
     return cur.rowcount > 0
+
+
+# ---------- Preferências (Tipo de Esforço e Tipo de Retorno) ----------
+
+_PREFERENCE_FIELDS = ("effort_level", "response_mode", "custom_max_tokens")
+
+
+def get_preferences(user_id: str) -> dict:
+    """Preferências salvas da conta; campos nunca salvos vêm como None."""
+    with _db() as db:
+        row = db.execute(
+            "SELECT effort_level, response_mode, custom_max_tokens FROM user_preferences WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    return {field: (row[field] if row else None) for field in _PREFERENCE_FIELDS}
+
+
+def set_preferences(user_id: str, **values) -> dict:
+    """Grava só os campos informados (os demais ficam como estavam) e devolve o resultado."""
+    merged = {**get_preferences(user_id), **{k: v for k, v in values.items() if k in _PREFERENCE_FIELDS}}
+    with _db() as db:
+        db.execute(
+            "INSERT INTO user_preferences (user_id, effort_level, response_mode, custom_max_tokens, updated_at) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET effort_level = excluded.effort_level, "
+            "response_mode = excluded.response_mode, custom_max_tokens = excluded.custom_max_tokens, "
+            "updated_at = excluded.updated_at",
+            (user_id, merged["effort_level"], merged["response_mode"], merged["custom_max_tokens"], time.time()),
+        )
+    return merged
 
 
 def claim_orphan_conversations(user_id: str) -> int:

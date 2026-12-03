@@ -8,8 +8,9 @@ condensadas pelo próprio modelo em um resumo gravado na conversa
 (storage.set_summary). Os turnos recentes continuam indo inteiros.
 
 Roda em segundo plano, depois que a resposta já foi entregue: o usuário não
-espera por ele. Usa o mesmo num_ctx das conversas para o Ollama não recarregar
-o modelo.
+espera por ele. Usa o mesmo num_ctx do turno que o disparou (Tipo de Esforço,
+ver modes.py) para o Ollama não recarregar o modelo, e o mesmo orçamento de
+histórico desse turno para decidir quando resumir.
 """
 from __future__ import annotations
 
@@ -46,18 +47,21 @@ _running: set[str] = set()
 _tasks: set[asyncio.Task] = set()
 
 
-def plan_fold(summary: str, turns: list[dict]) -> int | None:
+def plan_fold(summary: str, turns: list[dict], budget_chars: int | None = None) -> int | None:
     """Quantos turnos do início devem ir para o resumo (None = ainda não precisa).
 
+    `budget_chars` é o orçamento de histórico do turno (padrão: o de sempre).
     O corte cai sempre antes de um turno do usuário, para o histórico restante
     começar por uma pergunta.
     """
+    budget = budget_chars or HISTORY_BUDGET_CHARS
+    summarize_at, keep_recent = int(budget * 0.6), int(budget * 0.3)
     total = len(summary) + sum(len(t["content"]) for t in turns)
-    if total <= SUMMARIZE_AT or len(turns) <= MIN_RECENT_TURNS:
+    if total <= summarize_at or len(turns) <= MIN_RECENT_TURNS:
         return None
     recent = total - len(summary)
     fold = 0
-    while fold < len(turns) - MIN_RECENT_TURNS and recent > KEEP_RECENT:
+    while fold < len(turns) - MIN_RECENT_TURNS and recent > keep_recent:
         recent -= len(turns[fold]["content"])
         fold += 1
     while fold < len(turns) - MIN_RECENT_TURNS and turns[fold]["role"] != "user":
@@ -80,26 +84,33 @@ def build_request(summary: str, turns: list[dict]) -> list[dict]:
     return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": material}]
 
 
-async def summarize(client: httpx.AsyncClient, summary: str, turns: list[dict]) -> str:
+async def summarize(
+    client: httpx.AsyncClient, summary: str, turns: list[dict], num_ctx: int | None = None
+) -> str:
     payload = {
         "model": settings.model,
         "messages": build_request(summary, turns),
         "stream": False,
         "keep_alive": settings.keep_alive,
-        "options": {"num_ctx": settings.num_ctx, "temperature": 0.2, "num_predict": SUMMARY_MAX_TOKENS},
+        "options": {"num_ctx": num_ctx or settings.num_ctx, "temperature": 0.2, "num_predict": SUMMARY_MAX_TOKENS},
     }
     response = await client.post(f"{settings.ollama_url}/api/chat", json=payload, timeout=180)
     response.raise_for_status()
     return ((response.json().get("message") or {}).get("content") or "").strip()
 
 
-async def maybe_summarize(client: httpx.AsyncClient, conversation_id: str) -> bool:
+async def maybe_summarize(
+    client: httpx.AsyncClient,
+    conversation_id: str,
+    num_ctx: int | None = None,
+    budget_chars: int | None = None,
+) -> bool:
     """Resume o início da conversa se ela passou do limite. True = resumo gravado."""
     summary, upto, turns = await anyio.to_thread.run_sync(storage.unsummarized_turns, conversation_id)
-    fold = plan_fold(summary, turns)
+    fold = plan_fold(summary, turns, budget_chars)
     if fold is None:
         return False
-    new_summary = await summarize(client, summary, turns[:fold])
+    new_summary = await summarize(client, summary, turns[:fold], num_ctx)
     if not new_summary:
         return False
     # Só grava se o marcador ainda for o lido acima (nenhum outro resumo no meio).
@@ -111,14 +122,19 @@ async def maybe_summarize(client: httpx.AsyncClient, conversation_id: str) -> bo
     return saved
 
 
-def schedule(client: httpx.AsyncClient, conversation_id: str) -> None:
+def schedule(
+    client: httpx.AsyncClient,
+    conversation_id: str,
+    num_ctx: int | None = None,
+    budget_chars: int | None = None,
+) -> None:
     """Agenda o resumo em segundo plano; no máximo um por conversa ao mesmo tempo."""
     if conversation_id in _running:
         return
 
     async def job() -> None:
         try:
-            await maybe_summarize(client, conversation_id)
+            await maybe_summarize(client, conversation_id, num_ctx, budget_chars)
         except Exception as exc:  # Ollama ocupado/fora do ar: tenta de novo no próximo turno
             log.warning("Resumo da conversa %s falhou: %s", conversation_id, exc)
         finally:
