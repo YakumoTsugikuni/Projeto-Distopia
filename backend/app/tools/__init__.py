@@ -22,7 +22,16 @@ from enum import Enum
 import anyio
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from . import buscar_documentos, criar_arquivo, criar_pasta, ler_arquivo, listar_diretorio, procurar, sandbox
+from . import (
+    buscar_documentos,
+    criar_arquivo,
+    criar_estrutura,
+    criar_pasta,
+    ler_arquivo,
+    listar_diretorio,
+    procurar,
+    sandbox,
+)
 from .context import ToolContext
 from .sandbox import ToolError
 
@@ -142,6 +151,20 @@ TOOLS: dict[str, Tool] = {
             risk=Risk.WRITE,
             admin_only=True,
             describe=criar_pasta.describe,
+        ),
+        Tool(
+            name="criar_estrutura",
+            description=(
+                "Monta a estrutura de um projeto de uma vez: várias pastas e arquivos VAZIOS numa chamada "
+                "só, com uma única confirmação do usuário. Use quando ele pedir para criar/montar uma "
+                "estrutura, um esqueleto ou várias pastas e arquivos (inclusive a árvore que você mesma "
+                "propôs). Não escreve conteúdo: para um arquivo com texto, use criar_arquivo."
+            ),
+            args_model=criar_estrutura.Args,
+            handler=criar_estrutura.run,
+            risk=Risk.WRITE,
+            admin_only=True,
+            describe=criar_estrutura.describe,
         ),
         Tool(
             name="buscar_documentos",

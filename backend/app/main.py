@@ -76,6 +76,11 @@ async def security_middleware(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
+    if not request.url.path.startswith("/api/"):
+        # Página, JS e CSS: o navegador sempre confere com o servidor (ETag -> 304, barato).
+        # Sem isso ele guarda o app.js antigo por um tempo e uma atualização só aparece
+        # pela metade (HTML novo com JS velho) até um Ctrl+F5.
+        response.headers.setdefault("Cache-Control", "no-cache")
     return response
 
 

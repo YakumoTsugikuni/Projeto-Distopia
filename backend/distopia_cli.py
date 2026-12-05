@@ -487,6 +487,8 @@ class Client:
             self.spinner.start(f"executando {event.get('name', '')}" if approved else "pensando")
         elif kind == "truncated":
             notice("resposta cortada no limite de tamanho", "warn")
+        elif kind == "note":
+            notice(str(event.get("text") or ""), "warn")
         elif kind == "error":
             notice(str(event.get("message")), "error")
         self.md.forget()  # o que veio antes de uma ferramenta não é retirado

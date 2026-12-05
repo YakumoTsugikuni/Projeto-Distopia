@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Distopia</title>
   <link rel="icon" href="favicon.ico">
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <!-- Ícones: um único sprite inline, referenciado com <use>. Sem requisições extras. -->
@@ -161,26 +161,67 @@
         </div>
         <div class="composer-meta">
           <div class="turn-modes" role="group" aria-label="Esforço e retorno das respostas">
-            <label class="mode" title="Esforço: quanto contexto, ferramentas e busca nos documentos a Distopia usa. Trocar recarrega o modelo na próxima mensagem (alguns segundos).">
-              <span>Esforço</span>
-              <select id="effort-level">
-                <option value="low">Baixo</option>
-                <option value="medium">Médio</option>
-                <option value="high">Alto</option>
-              </select>
-            </label>
-            <label class="mode" title="Retorno: tamanho e estilo da resposta.">
-              <span>Retorno</span>
-              <select id="response-mode">
-                <option value="resumo">Resumo</option>
-                <option value="conversa">Conversa</option>
-                <option value="projetos">Projetos</option>
-                <option value="historiador">Historiador</option>
-              </select>
-            </label>
-            <label id="custom-tokens-field" class="mode" title="Teto de tokens da resposta no modo Historiador (100 a 8192)." hidden>
-              <input id="custom-max-tokens" type="number" min="100" max="8192" step="1" inputmode="numeric" aria-label="Tokens de saída">
-              <span>tokens</span>
+            <div class="mode-pick" data-pick="effort_level">
+              <button id="effort-button" class="mode-chip" type="button" aria-haspopup="menu" aria-expanded="false"
+                      aria-controls="effort-menu" title="Esforço: quanto contexto, ferramentas e busca nos documentos a Distopia usa">
+                <span class="meter effort" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="mode-name">Esforço</span>
+                <span class="mode-value" data-value-label></span>
+                <svg class="ico caret" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </button>
+              <div id="effort-menu" class="mode-menu" role="menu" aria-label="Esforço" hidden>
+                <button type="button" role="menuitemradio" data-value="low" data-level="1">
+                  <span class="meter effort" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <strong>Baixo</strong><em>4K</em>
+                  <span>Rápido. Sem ferramentas nem busca nos documentos.</span>
+                </button>
+                <button type="button" role="menuitemradio" data-value="medium" data-level="2">
+                  <span class="meter effort" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <strong>Médio</strong><em>8K</em>
+                  <span>Ferramentas e uma busca leve nos documentos.</span>
+                </button>
+                <button type="button" role="menuitemradio" data-value="high" data-level="3">
+                  <span class="meter effort" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <strong>Alto</strong><em>máx.</em>
+                  <span>Contexto máximo e busca mais funda nos documentos.</span>
+                </button>
+                <p class="mode-foot">Trocar de esforço recarrega o modelo na próxima mensagem.</p>
+              </div>
+            </div>
+            <div class="mode-pick" data-pick="response_mode">
+              <button id="response-button" class="mode-chip" type="button" aria-haspopup="menu" aria-expanded="false"
+                      aria-controls="response-menu" title="Retorno: tamanho e estilo da resposta">
+                <span class="meter length" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span class="mode-name">Retorno</span>
+                <span class="mode-value" data-value-label></span>
+                <svg class="ico caret" aria-hidden="true"><use href="#i-chevron"/></svg>
+              </button>
+              <div id="response-menu" class="mode-menu" role="menu" aria-label="Retorno" hidden>
+                <button type="button" role="menuitemradio" data-value="resumo" data-level="1">
+                  <span class="meter length" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  <strong>Resumo</strong><em>250</em>
+                  <span>Curto e direto, em tópicos.</span>
+                </button>
+                <button type="button" role="menuitemradio" data-value="conversa" data-level="2">
+                  <span class="meter length" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  <strong>Conversa</strong><em>700</em>
+                  <span>Natural, como num diálogo.</span>
+                </button>
+                <button type="button" role="menuitemradio" data-value="projetos" data-level="3">
+                  <span class="meter length" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  <strong>Projetos</strong><em>4096</em>
+                  <span>Completo: código inteiro, planos e arquitetura sem cortes.</span>
+                </button>
+                <button type="button" role="menuitemradio" data-value="historiador" data-level="4">
+                  <span class="meter length" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                  <strong>Historiador</strong><em>você define</em>
+                  <span>Aprofundado, com o teto de tokens que você escolher.</span>
+                </button>
+              </div>
+            </div>
+            <label id="custom-tokens-field" class="mode-chip tokens" title="Teto de tokens da resposta no modo Historiador (100 a 8192)" hidden>
+              <input id="custom-max-tokens" type="number" min="100" max="8192" step="1" inputmode="numeric" aria-label="Tokens de saída no modo Historiador">
+              <span class="mode-name">tokens</span>
             </label>
             <span id="mode-note" class="mode-note" role="status" hidden></span>
           </div>
@@ -264,6 +305,6 @@
     </section>
   </dialog>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>
