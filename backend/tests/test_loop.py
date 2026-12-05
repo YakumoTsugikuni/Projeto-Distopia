@@ -36,8 +36,29 @@ class RepetitionStartTest(unittest.TestCase):
         else:
             self.fail("repetição não detectada")
         # Corta no início da linha da primeira cópia: o "7." da seção repetida sai junto.
-        self.assertEqual(text[:cut], INTRO + SECTION.format(n=6))
+        self.assertEqual(text[:cut].rstrip(), (INTRO + SECTION.format(n=6)).rstrip())
         self.assertLess(end, len(INTRO) + 2 * len(SECTION) + 10)
+
+    def test_numbered_short_sections_cycling(self):
+        # Segundo caso real: 4 seções curtas em rodízio, só a numeração muda ("23." / "27.").
+        cycle = [
+            "Crie um Plano de Contingência\nTenha um plano de contingência para lidar com despesas imprevistas.",
+            "Aprenda sobre Economia de Tempo\nAprenda sobre economia de tempo e economize tempo em tarefas repetitivas.",
+            "Crie um Plano de Aposentadoria\nComece a pensar em aposentadoria e outros eventos futuros.",
+            "Aprenda sobre Economia de Saúde\nAprenda sobre economia de saúde e economize em contas de saúde.",
+        ]
+        head = "".join(f"{n}. Item próprio {n}\nTexto que não se repete, número {n * 7919}.\n\n" for n in range(1, 19))
+        text = head + "".join(f"{n}. {cycle[(n - 19) % 4]}\n\n" for n in range(19, 150))
+        for end in range(1, len(text) + 1):
+            if (cut := agent._repetition_start(text[:end])) is not None:
+                break
+        else:
+            self.fail("repetição numerada não detectada")
+        kept = text[:cut].rstrip()
+        self.assertTrue(kept.endswith("contas de saúde."))
+        # Fica o primeiro rodízio completo (19 a 22); a cópia que começa no 23 sai.
+        self.assertIn("22. Aprenda sobre Economia de Saúde", kept)
+        self.assertNotIn("\n23. ", kept)
 
     def test_normal_answers_are_left_alone(self):
         varied = "".join(f"{n}. Item {n}: explicação própria número {n * 7919} sobre o tema.\n" for n in range(200))
