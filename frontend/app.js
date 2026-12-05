@@ -1260,9 +1260,9 @@ $("new-user-form").addEventListener("submit", async (event) => {
 const MODES_KEY = "distopia.modes";
 const MIN_TOKENS = 100;
 const MAX_TOKENS = 8192;
-const effortSelect = $("effort-level");
-const responseSelect = $("response-mode");
 const tokensInput = $("custom-max-tokens");
+// Cada chip (Esforço, Retorno) abre um menu; data-pick diz qual campo de state.modes ele escolhe.
+const modePicks = [...document.querySelectorAll(".mode-pick")];
 
 function readStoredModes() {
   try {
@@ -1278,15 +1278,35 @@ function clampTokens(value) {
   return Math.min(MAX_TOKENS, Math.max(MIN_TOKENS, number));
 }
 
+function pickOptions(pick) {
+  return [...pick.querySelectorAll('[role="menuitemradio"]')];
+}
+
+// Mostra no chip e no menu o valor atual de state.modes.
+function renderModes() {
+  for (const pick of modePicks) {
+    const value = state.modes[pick.dataset.pick];
+    const chip = pick.querySelector(".mode-chip");
+    for (const option of pickOptions(pick)) {
+      const current = option.dataset.value === value;
+      option.setAttribute("aria-checked", String(current));
+      if (current) {
+        chip.dataset.level = option.dataset.level;
+        chip.querySelector("[data-value-label]").textContent = option.querySelector("strong").textContent;
+      }
+    }
+  }
+  tokensInput.value = String(state.modes.custom_max_tokens);
+  $("custom-tokens-field").hidden = state.modes.response_mode !== "historiador";
+}
+
 function applyModes(prefs) {
-  const modes = state.modes;
-  if ([...effortSelect.options].some((o) => o.value === prefs.effort_level)) modes.effort_level = prefs.effort_level;
-  if ([...responseSelect.options].some((o) => o.value === prefs.response_mode)) modes.response_mode = prefs.response_mode;
-  if (prefs.custom_max_tokens != null) modes.custom_max_tokens = clampTokens(prefs.custom_max_tokens);
-  effortSelect.value = modes.effort_level;
-  responseSelect.value = modes.response_mode;
-  tokensInput.value = String(modes.custom_max_tokens);
-  $("custom-tokens-field").hidden = modes.response_mode !== "historiador";
+  for (const pick of modePicks) {
+    const key = pick.dataset.pick;
+    if (pickOptions(pick).some((o) => o.dataset.value === prefs[key])) state.modes[key] = prefs[key];
+  }
+  if (prefs.custom_max_tokens != null) state.modes.custom_max_tokens = clampTokens(prefs.custom_max_tokens);
+  renderModes();
   showModeNote(null);
 }
 
@@ -1312,26 +1332,68 @@ function showModeNote(turn) {
     return;
   }
   note.textContent = `teto efetivo ${turn.num_predict}`;
-  note.title = `O esforço ${effortSelect.selectedOptions[0]?.textContent || ""} usa ${turn.num_ctx} tokens de contexto: a resposta ficou limitada a ${turn.num_predict} tokens. Suba o esforço para liberar mais.`;
+  note.title = `Com ${turn.num_ctx} tokens de contexto, a resposta ficou limitada a ${turn.num_predict} tokens. Suba o esforço para liberar mais.`;
   note.hidden = false;
 }
 
-effortSelect.addEventListener("change", () => {
-  state.modes.effort_level = effortSelect.value;
-  showModeNote(null);
-  saveModes();
+function closeModeMenus(except = null) {
+  for (const pick of modePicks) {
+    if (pick === except) continue;
+    pick.querySelector(".mode-menu").hidden = true;
+    pick.querySelector(".mode-chip").setAttribute("aria-expanded", "false");
+  }
+}
+
+for (const pick of modePicks) {
+  const chip = pick.querySelector(".mode-chip");
+  const menu = pick.querySelector(".mode-menu");
+  const options = pickOptions(pick);
+  chip.addEventListener("click", () => {
+    const open = menu.hidden;
+    closeModeMenus(pick);
+    menu.hidden = !open;
+    chip.setAttribute("aria-expanded", String(open));
+    if (open) (options.find((o) => o.getAttribute("aria-checked") === "true") || options[0]).focus();
+  });
+  for (const option of options) {
+    option.addEventListener("click", () => {
+      state.modes[pick.dataset.pick] = option.dataset.value;
+      closeModeMenus();
+      renderModes();
+      showModeNote(null);
+      saveModes();
+      if (option.dataset.value === "historiador") tokensInput.focus();
+      else chip.focus();
+    });
+  }
+  menu.addEventListener("keydown", (event) => {
+    const index = options.indexOf(document.activeElement);
+    if (event.key === "Escape") {
+      event.stopPropagation(); // não interrompe uma resposta em andamento
+      closeModeMenus();
+      chip.focus();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      options[(index + step + options.length) % options.length].focus();
+    }
+  });
+}
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".mode-pick")) closeModeMenus();
 });
-responseSelect.addEventListener("change", () => {
-  state.modes.response_mode = responseSelect.value;
-  $("custom-tokens-field").hidden = responseSelect.value !== "historiador";
-  showModeNote(null);
-  saveModes();
-});
+
 tokensInput.addEventListener("change", () => {
   state.modes.custom_max_tokens = clampTokens(tokensInput.value);
   tokensInput.value = String(state.modes.custom_max_tokens);
   showModeNote(null);
   saveModes();
+});
+tokensInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault(); // Enter aqui confirma o número; não envia a mensagem
+    tokensInput.blur();
+  }
 });
 
 /* ---------- Chat ---------- */
@@ -1493,6 +1555,9 @@ async function sendMessage(text, controller) {
     } else if (event.type === "truncated") {
       flush();
       append(el("div", "note", "Resposta cortada pelo limite de tamanho. Envie \"continue\" para seguir."));
+    } else if (event.type === "note") {
+      flush();
+      append(el("div", "note", event.text));
     } else if (event.type === "error") {
       flush();
       dropEmptyBubble();

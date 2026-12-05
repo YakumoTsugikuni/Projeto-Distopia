@@ -206,7 +206,7 @@ class ConfirmationFlowTest(unittest.TestCase):
 class AdminOnlyToolsTest(unittest.TestCase):
     """Ferramentas que tocam o disco do PC são exclusivas de administradores."""
 
-    DISK_TOOLS = {"listar_diretorio", "procurar", "ler_arquivo", "criar_arquivo", "criar_pasta"}
+    DISK_TOOLS = {"listar_diretorio", "procurar", "ler_arquivo", "criar_arquivo", "criar_pasta", "criar_estrutura"}
 
     def names(self, context):
         return {schema["function"]["name"] for schema in tools.ollama_schemas(context)}

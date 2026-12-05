@@ -298,6 +298,15 @@ class ApiTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.ctx.__exit__(None, None, None)
 
+    def test_frontend_files_are_always_revalidated(self):
+        # Sem isso o navegador mistura HTML novo com app.js antigo depois de uma atualização.
+        for path in ("/", "/app.js", "/style.css"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200, path)
+            self.assertEqual(response.headers.get("cache-control"), "no-cache", path)
+        etag = self.client.get("/app.js").headers["etag"]
+        self.assertEqual(self.client.get("/app.js", headers={"If-None-Match": etag}).status_code, 304)
+
     def test_full_flow(self):
         c = self.client
         for method, url in (("GET", "/api/conversations"), ("POST", "/api/conversations"),

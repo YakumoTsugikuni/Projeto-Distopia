@@ -85,8 +85,10 @@ RESPONSES: dict[str, Response] = {
     ),
     "historiador": Response(
         DEFAULT_CUSTOM_MAX_TOKENS,
-        "Formato: resposta aprofundada, com contexto e detalhes, aproveitando o espaço de até cerca de "
-        "{tokens} tokens, sem repetir nem encher.",
+        # "Aproveite o espaço" fazia o 7B encher 8 mil tokens repetindo seções: o número é teto, não meta.
+        "Formato: resposta aprofundada, com contexto e detalhes. O limite é de cerca de {tokens} tokens, "
+        "mas não é meta: termine quando o assunto acabar. Cada seção traz informação nova; nunca repita "
+        "uma seção nem uma lista que já escreveu.",
     ),
 }
 

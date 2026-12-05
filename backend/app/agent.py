@@ -1,6 +1,7 @@
 """Laço do agente: modelo -> chamadas de ferramenta -> modelo, até a resposta final."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import AsyncIterator
@@ -166,6 +167,30 @@ def _parse_named_call(content: str) -> list[dict]:
     return [{"function": {"name": m.group(1), "arguments": arguments}}] if isinstance(arguments, dict) else []
 
 
+_LOOP_BLOCK = 400  # caracteres idênticos repetidos que caracterizam um loop
+LOOP_NOTE = "A resposta começou a se repetir e foi interrompida. Peça um ponto específico para continuar."
+
+
+def _repetition_start(text: str, block: int = _LOOP_BLOCK) -> int | None:
+    """Onde começa a repetição, se o fim do texto já apareceu inteiro antes.
+
+    O modelo 7B às vezes degenera e repete as mesmas seções até o teto de tokens.
+    Devolve o início (na linha) da primeira cópia repetida, para cortar ali.
+    """
+    if len(text) < 2 * block:
+        return None
+    tail_at = len(text) - block
+    first = text.find(text[tail_at:], 0, len(text) - 1)
+    if first == -1 or first >= tail_at:
+        return None
+    period = tail_at - first
+    start = tail_at
+    while start - period > 0 and text[start - 1] == text[start - 1 - period]:
+        start -= 1
+    line = text.rfind("\n", 0, start) + 1
+    return line if line > 0 else start
+
+
 async def _no_chunks() -> AsyncIterator[dict]:
     return
     yield  # pragma: no cover - faz desta função um gerador assíncrono vazio
@@ -232,6 +257,9 @@ async def run(
         if (tool := tools.TOOLS.get(name := s["function"]["name"])) is not None and tool.needs_confirmation
     )
     offers_action = bool(actions)
+    # Esforço baixo: ações que a conta teria com ferramentas. Se o modelo ensinar a fazer à mão
+    # (ou fingir que fez) o que bastaria subir o esforço para ele fazer, a resposta é trocada.
+    held_actions = () if options.tools else tuple(t.name for t in tools.available(context) if t.needs_confirmation)
     attempted = acted = retried = False
 
     for _ in range(options.max_steps):
@@ -242,24 +270,37 @@ async def run(
         stream = _TextStream(parse_calls=options.tools)
         if forced:  # pedido inequívoco (listar pasta, perguntar a um documento): o backend chama, o modelo só responde
             calls, forced = forced, None
-        async for chunk in (
+        loop_cut: int | None = None
+        source = (
             _no_chunks()
             if calls
             else chat_stream(client, messages, schemas, num_ctx=options.num_ctx, num_predict=options.num_predict)
-        ):
-            message = chunk.get("message") or {}
-            if text := message.get("content"):
-                content += text
-                if streaming is None:
-                    # Segura o início até saber se é texto ou uma chamada de ferramenta escrita como JSON.
-                    streaming = _looks_like_text(content)
-                    if streaming and (ready := stream.feed(content)):
+        )
+        async with contextlib.aclosing(source):  # sair do laço fecha o stream e o Ollama para de gerar
+            async for chunk in source:
+                message = chunk.get("message") or {}
+                if text := message.get("content"):
+                    content += text
+                    if streaming is None:
+                        # Segura o início até saber se é texto ou uma chamada de ferramenta escrita como JSON.
+                        streaming = _looks_like_text(content)
+                        if streaming and (ready := stream.feed(content)):
+                            yield {"type": "token", "text": ready}
+                    elif streaming and (ready := stream.feed(text)):
                         yield {"type": "token", "text": ready}
-                elif streaming and (ready := stream.feed(text)):
-                    yield {"type": "token", "text": ready}
-            if options.tools:  # sem ferramentas oferecidas, nenhuma chamada é aceita
-                calls.extend(message.get("tool_calls") or [])
-            truncated = chunk.get("done_reason") == "length"
+                    if streaming and (loop_cut := _repetition_start(content)) is not None:
+                        break
+                if options.tools:  # sem ferramentas oferecidas, nenhuma chamada é aceita
+                    calls.extend(message.get("tool_calls") or [])
+                truncated = chunk.get("done_reason") == "length"
+
+        if loop_cut is not None:
+            # Modelo em loop: a tela fica só com a parte antes da repetição, e a resposta termina aqui.
+            yield {"type": "retract"}
+            yield {"type": "token", "text": content[:loop_cut].rstrip() + "\n"}
+            yield {"type": "note", "text": LOOP_NOTE}
+            yield {"type": "done"}
+            return
 
         if streaming:
             # Texto que terminou em uma chamada escrita como JSON ("Vou listar…" + {…}).
@@ -284,8 +325,17 @@ async def run(
 
         if not calls:
             nudge = None
-            if not retried and offers_action and not truncated:
+            if not retried and offers_action:
                 nudge = honesty.retry_message(request, content, attempted=attempted, acted=acted, actions=actions)
+                if truncated and nudge in (honesty.RETRY_DONE, honesty.RETRY_NOT_CALLED):
+                    nudge = None  # resposta cortada no teto: um "fiz…" pela metade não basta para julgar
+            elif held_actions and honesty.retry_message(
+                request, content, attempted=False, acted=False, actions=held_actions
+            ):
+                yield {"type": "retract"}
+                yield {"type": "token", "text": honesty.LOW_EFFORT_ANSWER}
+                yield {"type": "done"}
+                return
             if nudge:
                 # Resposta incoerente com o que aconteceu ("fiz" sem ter feito, ou ensinou em vez
                 # de executar): sai da tela, não é gravada, e o modelo responde de novo uma vez.

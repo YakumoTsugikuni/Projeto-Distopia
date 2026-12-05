@@ -14,12 +14,15 @@ from __future__ import annotations
 import re
 import unicodedata
 
-# Verbo de ação no começo do pedido ("crie…", "por favor, mova…", "pode apagar…").
+# Verbo de ação no começo do pedido ("crie…", "por favor, mova…", "pode apagar…"), mesmo depois
+# de uma confirmação curta ("certo, agora crie…", "ok, então crie…" — caso real que passava batido).
 _ORDER = re.compile(
-    r"^\W*(por favor\W+)?((voce )?(pode|poderia|consegue)\s+)?"
+    r"^\W*((certo|ok|okay|beleza|blz|entao|agora|isso|sim|perfeito|show|bom|ta|otimo|legal|pronto|e|so)\W+){0,4}"
+    r"(por favor\W+)?((voce )?(pode|poderia|consegue)\s+)?"
     r"(mov[ae]r?|renome(ie|ia|ar)|apag(ue|a|ar)|exclu(a|i|ir)|delet(e|a|ar)|apli(que|ca|car)|cri(e|a|ar)"
     r"|adicion(e|a|ar)|coloqu?(e|a|ar)|salv(e|a|ar)|gir(e|a|ar)|duplique|duplicar|alter(e|a|ar)|mud(e|a|ar)"
-    r"|troqu?(e|a|ar)|agend(e|a|ar)|marqu?(e|a|ar)|remov(a|e|er)|escal(e|a|ar)|redimension\w+|pint(e|a|ar))\b"
+    r"|troqu?(e|a|ar)|agend(e|a|ar)|marqu?(e|a|ar)|remov(a|e|er)|escal(e|a|ar)|redimension\w+|pint(e|a|ar)"
+    r"|mont(e|a|ar))\b"
 )
 # Pedidos de código para o usuário copiar não são ordens para executar no PC.
 _CODE_REQUEST = re.compile(r"\b(funcao|classe|codigo|script|programa|exemplo|algoritmo|regex|query|sql|metodo)\b")
@@ -52,6 +55,21 @@ RETRY_HOW_TO = (
     "que executa isso (a interface pede a autorização dele). Se nenhuma ferramenta oferecida faz isso, diga "
     "em uma frase que não consegue."
 )
+# Resposta fixa (sem chamar o modelo de novo) quando, no esforço baixo, ele ensina a fazer à mão.
+LOW_EFFORT_ANSWER = (
+    "Com o esforço Baixo fico sem ferramentas, senhor: não mexo em arquivos nem pastas. "
+    "Suba o esforço para Médio ou Alto e peça de novo."
+)
+
+RETRY_TREE = (
+    "[Aviso do sistema] O usuário pediu para CRIAR a estrutura, e você só a desenhou no texto. Chame agora "
+    "criar_estrutura com a pasta raiz e todos os caminhos, numa chamada só (a interface pede a autorização "
+    "dele). Se não souber em que pasta criar, pergunte só isso, em uma frase."
+)
+
+# Árvore de pastas desenhada no texto ("├── src/", "└── app.js").
+_TREE = re.compile(r"(├──|└──|\|--|`--)\s*\S")
+
 RETRY_REFUSED = (
     "[Aviso do sistema] Você disse que não consegue, mas há ferramentas de ação oferecidas a você neste turno: "
     "{actions}. Se uma delas faz o que o usuário pediu, chame-a agora (a interface pede a autorização dele). "
@@ -100,6 +118,8 @@ def retry_message(
     if not order or attempted:
         return None
     text = _plain(answer)
+    if "criar_estrutura" in actions and len(_TREE.findall(answer)) >= 2 and not answer.rstrip().endswith("?"):
+        return RETRY_TREE
     if actions and _REFUSAL.search(text):
         # Vale mesmo terminando em pergunta: "não consigo criar pastas… pode fazer à mão?" (visto de verdade).
         return RETRY_REFUSED.format(actions=", ".join(actions))
