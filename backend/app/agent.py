@@ -171,12 +171,36 @@ _LOOP_BLOCK = 400  # caracteres idênticos repetidos que caracterizam um loop
 LOOP_NOTE = "A resposta começou a se repetir e foi interrompida. Peça um ponto específico para continuar."
 
 
+# Só o número de item no começo da linha ("23. ", "### 10) ", "**5.**"): números no meio do
+# texto continuam contando, senão uma tabela ou lista de valores pareceria loop.
+_ITEM_NUMBER = re.compile(r"(?m)^[ \t>#*]*(\d+)(?=[.)])")
+
+
 def _repetition_start(text: str, block: int = _LOOP_BLOCK) -> int | None:
     """Onde começa a repetição, se o fim do texto já apareceu inteiro antes.
 
     O modelo 7B às vezes degenera e repete as mesmas seções até o teto de tokens.
     Devolve o início (na linha) da primeira cópia repetida, para cortar ali.
+    O número do item não conta na comparação: no loop real as cópias só mudavam
+    a numeração ("23. Crie um Plano…" / "27. Crie um Plano…").
     """
+    plain: list[str] = []
+    origin: list[int] = []  # posição no texto original de cada caractere de `plain`
+    last = 0
+    for match in _ITEM_NUMBER.finditer(text):
+        start, end = match.span(1)
+        plain.append(text[last:start])
+        origin.extend(range(last, start))
+        plain.append("#")
+        origin.append(start)
+        last = end
+    plain.append(text[last:])
+    origin.extend(range(last, len(text)))
+    cut = _exact_repetition_start("".join(plain), block)
+    return None if cut is None else origin[cut]
+
+
+def _exact_repetition_start(text: str, block: int) -> int | None:
     if len(text) < 2 * block:
         return None
     tail_at = len(text) - block
@@ -187,8 +211,12 @@ def _repetition_start(text: str, block: int = _LOOP_BLOCK) -> int | None:
     start = tail_at
     while start - period > 0 and text[start - 1] == text[start - 1 - period]:
         start -= 1
-    line = text.rfind("\n", 0, start) + 1
-    return line if line > 0 else start
+    # A volta pode parar no meio de uma linha que só coincide no fim ("finanças." / "despesas."):
+    # essa linha é da parte boa, então o corte vai para o início da linha seguinte.
+    if start == 0 or text[start - 1] == "\n":
+        return start
+    newline = text.find("\n", start)
+    return newline + 1 if newline != -1 else start
 
 
 async def _no_chunks() -> AsyncIterator[dict]:
