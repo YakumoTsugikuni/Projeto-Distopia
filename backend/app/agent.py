@@ -240,6 +240,30 @@ def _forced_call(messages: list[dict], schemas: list[dict], context: ToolContext
     return [call] if call else None
 
 
+UNASKED_LISTING_NOTE = (
+    "[Aviso do sistema] O usuário não pediu para ver pastas nem arquivos do computador. Responda à pergunta "
+    "dele diretamente, sem ferramentas."
+)
+_CURRENT_DIR = {"", ".", "./", ".\\"}
+
+
+def _drop_unasked_listing(calls: list[dict], request: str) -> list[dict]:
+    """Tira listar_diretorio(".") quando o pedido não fala de pasta, arquivo ou caminho.
+
+    Só a pasta atual (o chute do modelo): um caminho dito explicitamente passa sempre.
+    """
+    if intent.mentions_files(request):
+        return calls
+    return [
+        call
+        for call in calls
+        if not (
+            (call.get("function") or {}).get("name") == "listar_diretorio"
+            and str(((call.get("function") or {}).get("arguments") or {}).get("caminho", "")).strip() in _CURRENT_DIR
+        )
+    ]
+
+
 def _last_document_query(messages: list[dict]) -> str | None:
     """A consulta de buscar_documentos do turno imediatamente anterior, se houve uma."""
     for message in reversed(messages[:-1]):
@@ -289,6 +313,7 @@ async def run(
     # (ou fingir que fez) o que bastaria subir o esforço para ele fazer, a resposta é trocada.
     held_actions = () if options.tools else tuple(t.name for t in tools.available(context) if t.needs_confirmation)
     attempted = acted = retried = False
+    called_any = listing_nudged = False  # alguma ferramenta rodou neste turno / já barrou um listar_diretorio
 
     for _ in range(options.max_steps):
         content = ""
@@ -353,7 +378,9 @@ async def run(
 
         if not calls:
             nudge = None
-            if not retried and offers_action:
+            if not retried and schemas and not called_any and honesty.announces_without_doing(content):
+                nudge = honesty.RETRY_ANNOUNCED  # "Vou listar…" e parou: nada foi feito neste turno
+            elif not retried and offers_action:
                 nudge = honesty.retry_message(request, content, attempted=attempted, acted=acted, actions=actions)
                 if truncated and nudge in (honesty.RETRY_DONE, honesty.RETRY_NOT_CALLED):
                     nudge = None  # resposta cortada no teto: um "fiz…" pela metade não basta para julgar
@@ -377,8 +404,20 @@ async def run(
             yield {"type": "done"}
             return
 
+        if not listing_nudged and request and (kept := _drop_unasked_listing(calls, request)) != calls:
+            # "Liste 3 linguagens": o modelo listou a pasta atual sem ninguém pedir pasta nenhuma.
+            # A chamada nem vai para a tela; o modelo responde de novo, uma vez, sem ela.
+            listing_nudged = True
+            if not kept:
+                if content:
+                    yield {"type": "retract"}
+                messages.append({"role": "user", "content": UNASKED_LISTING_NOTE})
+                continue
+            calls = kept
+
         messages.append({"role": "assistant", "content": content, "tool_calls": calls})
         for call in calls:
+            called_any = True
             function = call.get("function") or {}
             name = str(function.get("name", ""))
             arguments = function.get("arguments") or {}
