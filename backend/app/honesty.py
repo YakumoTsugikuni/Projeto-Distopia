@@ -83,6 +83,27 @@ _REFUSAL = re.compile(
 )
 
 
+RETRY_ANNOUNCED = (
+    "[Aviso do sistema] Você disse que ia fazer isso, mas não chamou nenhuma ferramenta. Chame agora a "
+    "ferramenta que faz o que você anunciou. Se nenhuma ferramenta oferecida faz isso, diga em uma frase que "
+    "não consegue."
+)
+# "Vou listar os compromissos de 2026-12-03 na sua agenda." e mais nada (caso real): anunciou e parou.
+_ANNOUNCE = re.compile(
+    r"^\W*((ok|certo|claro|entendido|beleza|perfeito|sim)\W+)?(senhor\W+)?"
+    r"(vou|irei|deixa eu|deixe-me|deixe me|vou agora|ja vou)\s+(agora\s+|ja\s+)?"
+    r"(listar|verificar|consultar|buscar|procurar|ler|abrir|checar|ver|olhar|pesquisar|conferir|criar|mostrar|"
+    r"executar|acessar|analisar|examinar)\b"
+)
+_ANNOUNCE_MAX = 200  # anúncio curto: depois disso já é uma resposta de verdade
+
+
+def announces_without_doing(answer: str) -> bool:
+    """A resposta só anuncia uma ação ("Vou listar…") sem trazer resultado nenhum?"""
+    text = _plain(answer).strip()
+    return bool(text) and len(text) <= _ANNOUNCE_MAX and not text.endswith("?") and bool(_ANNOUNCE.search(text))
+
+
 def _plain(text: str) -> str:
     text = unicodedata.normalize("NFD", text)
     return "".join(c for c in text if unicodedata.category(c) != "Mn").casefold()

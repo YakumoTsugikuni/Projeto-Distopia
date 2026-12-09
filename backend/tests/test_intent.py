@@ -3,7 +3,7 @@ from pathlib import Path
 
 from app.agent import _forced_call
 from app.tools.context import ToolContext
-from app.tools.intent import document_call, followup_document_call, listing_call
+from app.tools.intent import document_call, followup_document_call, listing_call, mentions_files
 
 ROOTS = (Path(r"F:\Projeto Distopic"), Path("F:\\"), Path(r"C:\Users\Guilh\OneDrive\Desktop"))
 
@@ -41,6 +41,20 @@ class ListingIntentTest(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertIsNone(listing_call(text, ROOTS))
+
+
+class MentionsFilesTest(unittest.TestCase):
+    def test_requests_about_the_computer(self):
+        for text in ("liste as pastas", "o que tem aqui?", "e dentro dela?", "mostra os arquivos do projeto",
+                     "o que tem na área de trabalho?", r"liste F:\Jogos", "liste a pasta Projeto Distopic"):
+            with self.subTest(text=text):
+                self.assertTrue(mentions_files(text, ROOTS))
+
+    def test_other_lists(self):
+        for text in ("Liste 3 linguagens de programação.", "liste os planetas do sistema solar",
+                     "me mostra um exemplo de recursão", "Quais compromissos eu tenho amanhã?"):
+            with self.subTest(text=text):
+                self.assertFalse(mentions_files(text, ROOTS))
 
 
 DOCS = ("manual-robo.md", "Contrato_Aluguel_2025.pdf")

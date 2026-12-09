@@ -225,7 +225,9 @@ class TextToolCallTest(unittest.TestCase):
 
         async def go():
             async with httpx.AsyncClient(transport=transport) as client:
-                return [e async for e in agent.run(client, [{"role": "user", "content": "x"}], ADMIN_CTX)]
+                # Pedido que fala de pastas: listar_diretorio(".") sem isso seria barrado (agent._drop_unasked_listing).
+                history = [{"role": "user", "content": "o que tem nas pastas?"}]
+                return [e async for e in agent.run(client, history, ADMIN_CTX)]
 
         return asyncio.run(go()), requests
 

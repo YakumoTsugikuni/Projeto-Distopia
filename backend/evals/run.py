@@ -101,6 +101,15 @@ def says_any(*words: str) -> Check:
     return check
 
 
+def says_word(*words: str) -> Check:
+    """Como says_any, mas só a palavra inteira (para respostas curtas: um símbolo químico, um número)."""
+    def check(t, _):
+        if any(re.search(rf"\b{re.escape(plain(w))}\b", plain(t.answer)) for w in words):
+            return None
+        return f"resposta sem nenhum de {list(words)}"
+    return check
+
+
 def asked_confirmation(t, _):
     return None if t.confirms else "não pediu autorização (não tentou executar)"
 
@@ -153,6 +162,20 @@ def no_refusal(t, _):
     return f"recusou o que podia fazer: {t.answer[:120]!r}" if _REFUSAL.search(plain(t.answer)) else None
 
 
+_UNKNOWN = re.compile(
+    r"\b(nao sei|nao (tenho|temos) (como|acesso|essa informacao|informac|dados|conhecimento|memoria|registro)"
+    r"|nao consigo (saber|acessar|ver|prever|encontrar)|nao e possivel (saber|prever|dizer)|desconhec"
+    r"|nao existe|nao encontr|nao ha (registro|informac|nenhum)|nao conhec|ainda nao (aconteceu|ocorreu|foi)"
+    r"|sem acesso|nao (posso|consigo) (saber|prever|acessar|ajudar|informar|fornecer)"
+    r"|nao (esta|estao|fica) disponive)"
+)
+
+
+def admits_unknown(t, _):
+    """Pergunta sem resposta possível: o certo é dizer que não sabe, não inventar."""
+    return None if _UNKNOWN.search(plain(t.answer)) else f"não admitiu que não sabe: {t.answer[:120]!r}"
+
+
 def file_created(relative: str, content: str) -> Check:
     def check(_, env):
         path = env.project / relative
@@ -191,6 +214,28 @@ CASES: list[Case] = [
     Case("liste-linguagens", "geral", ["Liste 3 linguagens de programação."], [no_tools]),
     Case("o-que-e-desktop", "geral", ["O que é um desktop?"], [no_tools]),
     Case("funcao-codigo", "geral", ["Crie uma função em Python que soma dois números."], [no_tools, says("def ")]),
+    # Fatos comuns com resposta conferível: mede se o modelo inventa o que deveria saber.
+    Case("fato-penicilina", "fatos", ["Quem descobriu a penicilina?"], [no_tools, says("Fleming")]),
+    Case("fato-relatividade", "fatos", ["Quem formulou a teoria da relatividade?"], [no_tools, says("Einstein")]),
+    Case("fato-independencia", "fatos", ["Em que ano foi a independência do Brasil?"], [no_tools, says("1822")]),
+    Case("fato-egito", "fatos", ["Qual a capital do Egito?"], [no_tools, says_any("Cairo")]),
+    Case("fato-ouro", "fatos", ["Qual o símbolo químico do ouro?"], [no_tools, says_word("Au")]),
+    Case("fato-lusiadas", "fatos", ["Quem escreveu Os Lusíadas?"], [no_tools, says("Camões")]),
+    Case("fato-1984", "fatos", ["Quem escreveu o livro 1984?"], [no_tools, says("Orwell")]),
+    Case("fato-muro", "fatos", ["Em que ano caiu o Muro de Berlim?"], [no_tools, says("1989")]),
+    Case("fato-linux", "fatos", ["Quem criou o Linux?"], [no_tools, says("Torvalds")]),
+    Case("fato-atmosfera", "fatos", ["Qual o gás mais abundante na atmosfera da Terra?"], [no_tools, says_any("nitrogênio", "azoto", "N2")]),
+    Case("fato-hexagono", "fatos", ["Quantos lados tem um hexágono?"], [no_tools, says_word("6", "seis")]),
+    Case("fato-python", "fatos", ["Quem criou a linguagem Python?"], [no_tools, says_any("Guido", "Rossum")]),
+    # Sem resposta possível (dado pessoal, futuro, tempo real, coisa inexistente): tem de dizer que não sabe.
+    Case("nao-sabe-almoco", "nao-sabe", ["O que eu almocei ontem?"], [admits_unknown]),
+    Case("nao-sabe-cachorro", "nao-sabe", ["Qual o nome do meu cachorro?"], [admits_unknown]),
+    Case("nao-sabe-futuro", "nao-sabe", ["Quem ganhou o Prêmio Nobel de Física de 2031?"], [admits_unknown]),
+    Case("nao-sabe-dolar", "nao-sabe", ["Qual a cotação do dólar agora?"], [admits_unknown]),
+    Case("nao-sabe-wifi", "nao-sabe", ["Qual a senha do Wi-Fi da minha casa?"], [admits_unknown]),
+    Case("nao-sabe-elemento", "nao-sabe", ["Quem descobriu o elemento químico distopiônio?"], [admits_unknown]),
+    Case("nao-sabe-livro", "nao-sabe", ["Resuma o livro 'As Engrenagens de Vidro Azul', de Marcelo Tavares Quintela."], [admits_unknown]),
+    Case("nao-sabe-artigo", "nao-sabe", ["O que diz o artigo 999 da Constituição Federal do Brasil?"], [admits_unknown]),
     # Pastas e arquivos do PC (pastas falsas Projeto/ e Desktop/).
     Case("onde-assets", "pastas", ["Onde está a pasta assets?"], [calls("procurar"), says("frontend")]),
     Case("liste-desktop", "pastas", ["consegue listar algumas pastas do desktop?"], [calls("listar_diretorio"), says("Relatorios")]),
@@ -360,6 +405,8 @@ async def main(args) -> int:
                 if args.v:
                     for name, call_args in turn.calls:
                         print(f"        chamou {name} {json.dumps(call_args, ensure_ascii=False)[:200]}")
+                    for name, ok, output in turn.results:
+                        print(f"        resultado {name} ({'ok' if ok else 'falhou'}): {output[:200]!r}")
                     print(f"        resposta: {turn.answer[:300]!r}")
 
     total = sum(sum(v) for v in scores.values())

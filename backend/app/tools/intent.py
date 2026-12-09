@@ -89,6 +89,23 @@ def followup_document_call(text: str, previous_query: str | None) -> dict | None
     return {"function": {"name": "buscar_documentos", "arguments": {"consulta": query}}}
 
 
+# Palavras que mostram que o pedido é sobre o computador (pastas, arquivos, discos).
+_FILE_WORDS = re.compile(
+    r"\b(pastas?|diretorios?|arquivos?|desktop|area de trabalho|disco|drive|unidade|raiz|caminho|aqui|ai|dela|dele"
+    r"|nela|nele|dentro)\b"
+)
+
+
+def mentions_files(text: str, roots: tuple[Path, ...] | None = None) -> bool:
+    """O pedido fala de pastas/arquivos (ou cita um caminho ou uma pasta liberada)?
+
+    "Liste 3 linguagens de programação" não fala: o "liste" ali não é listar pasta (caso real: o
+    modelo chamava listar_diretorio(".") toda vez).
+    """
+    roots = settings.allowed_roots if roots is None else roots
+    return bool(_FILE_WORDS.search(_norm(text))) or _target(text, roots) is not None
+
+
 def listing_call(text: str, roots: tuple[Path, ...] | None = None) -> dict | None:
     """Chamada no formato do Ollama ({"function": {...}}) ou None se o pedido não é inequívoco."""
     roots = settings.allowed_roots if roots is None else roots
