@@ -193,6 +193,14 @@ TOOLS: dict[str, Tool] = {
             hidden=True,
         ),
         Tool(
+            name="relogio",
+            description="Data e hora atuais do computador do usuário.",
+            args_model=memoria.RelogioArgs,
+            context_handler=memoria.relogio,
+            risk=Risk.READ,
+            hidden=True,
+        ),
+        Tool(
             name="consultar_memoria",
             description="Lê a memória permanente do usuário.",
             args_model=memoria.ConsultarArgs,

@@ -42,7 +42,7 @@ async def run_turn(
         document_names=tuple(names),
         rag_top_k=options.rag_top_k,
         rag_max_chars=options.rag_max_chars,
-        memories=tuple(m["content"] for m in memories),
+        memories=tuple((m["content"], m["created_at"]) for m in memories),
     )
 
     segment = ""  # texto do assistente ainda não gravado

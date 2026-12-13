@@ -30,6 +30,11 @@ def fake_ollama(script):
     return httpx.MockTransport(handler), requests
 
 
+def without_date(messages):
+    """Tira a nota de data/memória que o agente põe no início de todo pedido (tools/memoria.note)."""
+    return [m for m in messages if not (m["role"] == "user" and m["content"].startswith("[Hoje é"))]
+
+
 def text_chunks(*parts):
     return [{"message": {"role": "assistant", "content": p}} for p in parts]
 
@@ -133,7 +138,7 @@ class ChatTurnTest(unittest.TestCase):
         self.assertEqual(messages[2]["content"], "Há notas.txt")
         self.assertIsNone(messages[2]["meta"])
         # O segundo turno recebeu do banco o histórico do primeiro, com a ferramenta usada.
-        sent = requests[2]["messages"]
+        sent = without_date(requests[2]["messages"])
         self.assertEqual(
             [(m["role"], m["content"]) for m in sent if m["role"] != "tool"],
             [("user", "o que tem na pasta?"), ("assistant", ""), ("assistant", "Há notas.txt"), ("user", "e depois?")],
@@ -261,7 +266,7 @@ class TextToolCallTest(unittest.TestCase):
         self.assertNotIn("{", shown)  # o JSON nunca chegou à tela
         self.assertTrue(shown.startswith("Vou listar a pasta, senhor."))
         self.assertTrue(shown.endswith("Há notas.txt."))
-        self.assertEqual(requests[1]["messages"][1]["content"], "Vou listar a pasta, senhor.")
+        self.assertEqual(without_date(requests[1]["messages"])[1]["content"], "Vou listar a pasta, senhor.")
 
     def test_json_example_after_text_is_still_shown(self):
         raw = 'Exemplo de configuração:\n{"cor": "vermelho"}\nFim.'
@@ -334,7 +339,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(events[0]["title"], "bom dia")
 
         c.post("/api/chat", json={"conversation_id": cid, "message": "tudo certo?"})
-        self.assertEqual([m["content"] for m in requests[1]["messages"]], ["bom dia", "Olá.", "tudo certo?"])
+        self.assertEqual([m["content"] for m in without_date(requests[1]["messages"])], ["bom dia", "Olá.", "tudo certo?"])
 
         before = len(requests)
         listed = c.get("/api/conversations").json()["conversations"]

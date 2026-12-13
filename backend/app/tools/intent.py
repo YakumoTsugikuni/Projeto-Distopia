@@ -105,6 +105,23 @@ _REMEMBER = re.compile(
     r"(?:\s+(?:para|pra)\s+(?:depois|mim|sempre))?(?:\s+que)?\s*[:,\-–]?\s*(?P<fato>.+)",
     re.IGNORECASE | re.DOTALL,
 )
+# Comando no FIM: "amanhã preciso ir pro leo, anote isso" (caso real: guardou "isso").
+_REMEMBER_END = re.compile(
+    # Sem pontuação antes do comando, só vale com objeto ("… guarde isso"): "comprei um caderno pra
+    # anotar" não é pedido.
+    r"^\s*(?P<fato>.+?)(?P<sep>[\s,.;:!\-–]+)(?:por\s+favor\s*,?\s*)?(?:(?:voc[eê]\s+)?(?:pode|poderia)\s+)?"
+    r"(?:anot|guard|memoriz|lembr|salv|grav)\w*(?P<obj>-(?:se|o|a))?"
+    r"(?P<obj2>\s+(?:isso|isto|disso|disto|a[ií]|essa\s+informa[cç][aã]o|esta\s+informa[cç][aã]o))?"
+    r"(?:\s+(?:na|em)\s+(?:sua\s+)?" + _MEM + r")?(?:\s+(?:para|pra)\s+(?:depois|mim|sempre))?"
+    r"(?:\s*,?\s*por\s+favor)?[\s.!]*$",
+    re.IGNORECASE | re.DOTALL,
+)
+# "isso" sozinho não é um fato: é o que veio antes do comando.
+_VAGUE_FACT = re.compile(
+    r"^(?:isso|isto|disso|disto|a[ií]|tudo|essa\s+informa[cç][aã]o|esta\s+informa[cç][aã]o)?"
+    r"(?:\s*(?:na|em)\s+(?:sua\s+)?mem[oó]ria)?(?:\s+(?:para|pra)\s+(?:depois|mim|sempre))?[\s.!]*$",
+    re.IGNORECASE,
+)
 _FORGET_START = re.compile(
     # "esqueça isso" sozinho é "deixa pra lá": precisa dizer o quê ("que…", "sobre…", "o pagamento…").
     _PREFACE + r"esque[cç](?:a|er)\s+(?:(?:que|o\s+que\s+eu\s+(?:disse|falei)\s+sobre|sobre|de\s+que)\s*[:,\-–]?\s*)?"
@@ -132,6 +149,21 @@ _MEMORY_READ = re.compile(
     r"|(verifi\w+|ve[jr]a?|consult\w+|olh\w+|cheq\w+|mostr\w+|list\w+|le[ir]a?) (a |na |minha |sua |a sua |a minha )+memoria)\b"
     r"(?! (ram|virtual|de video|do (pc|computador|celular)))"  # memória do hardware é outra coisa
 )
+
+
+_CLOCK = re.compile(
+    r"\b(que horas? (sao|e|eh)|qual (e )?a hora|hora (atual|agora|certa)|horario atual"
+    r"|que dia (e|eh) hoje|qual (e )?a data( de hoje)?|que data (e|eh) hoje|data de hoje|hoje (e|eh) que dia"
+    r"|(que|qual) dia da semana (e|eh) hoje|em que (dia|ano|mes) (estamos|a gente esta))\b"
+)
+
+
+def clock_call(text: str) -> dict | None:
+    """relogio pelo backend em "que horas são?" / "que dia é hoje?" (o modelo chutava datas do treino)."""
+    norm = _norm(text)
+    if len(norm) > 120 or not _CLOCK.search(norm):
+        return None
+    return {"function": {"name": "relogio", "arguments": {}}}
 
 
 def memory_read_call(text: str) -> dict | None:
@@ -169,10 +201,15 @@ def memory_call(text: str, memories: tuple[str, ...] = ()) -> dict | None:
                 fato = obj
     if fato is not None:
         return {"function": {"name": "esquecer", "arguments": {"fato": fato or "tudo"}}}
-    if m := _REMEMBER.match(text):
-        fato = _clean_fact(m.group("fato"))
-        if len(fato) >= 2:
-            return {"function": {"name": "lembrar", "arguments": {"fato": fato}}}
+    for pattern in (_REMEMBER, _REMEMBER_END):
+        if m := pattern.match(text):
+            if pattern is _REMEMBER_END and not (
+                m.group("sep").strip() or m.group("obj") or m.group("obj2")
+            ):
+                continue
+            fato = _clean_fact(m.group("fato")).rstrip(",;:").strip()
+            if len(fato) >= 2 and not _VAGUE_FACT.match(fato) and not _QUESTION.match(fato):
+                return {"function": {"name": "lembrar", "arguments": {"fato": fato}}}
     return None
 
 

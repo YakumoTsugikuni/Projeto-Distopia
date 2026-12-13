@@ -132,13 +132,15 @@ class AgentRetryTest(unittest.TestCase):
         self.assertEqual(sent[1]["messages"][-1]["content"], honesty.RETRY_ANNOUNCED)
 
     def test_unasked_listing_is_dropped(self):
-        # Caso real: "Liste 3 linguagens" virava listar_diretorio(".") toda vez.
-        call = [{"function": {"name": "listar_diretorio", "arguments": {"caminho": "."}}}]
-        events, sent = self.run_agent([_chunk(tool_calls=call), _chunk("Python, Java e C.")],
-                                      "Liste 3 linguagens de programação.")
-        self.assertEqual([e["type"] for e in events], ["token", "done"])  # nenhuma tool_call na tela
-        self.assertEqual(len(sent), 2)
-        self.assertEqual(sent[1]["messages"][-1]["content"], agent.UNASKED_LISTING_NOTE)
+        # Casos reais: "Liste 3 linguagens" virava listar_diretorio(".") e, depois, "<pasta>\linguagens".
+        for path in (".", r"C:\pastas\Projeto\linguagens"):
+            with self.subTest(path=path):
+                call = [{"function": {"name": "listar_diretorio", "arguments": {"caminho": path}}}]
+                events, sent = self.run_agent([_chunk(tool_calls=call), _chunk("Python, Java e C.")],
+                                              "Liste 3 linguagens de programação.")
+                self.assertEqual([e["type"] for e in events], ["token", "done"])  # nenhuma tool_call na tela
+                self.assertEqual(len(sent), 2)
+                self.assertEqual(sent[1]["messages"][-1]["content"], agent.UNASKED_LISTING_NOTE)
 
     def test_asked_listing_still_runs(self):
         call = [{"function": {"name": "listar_diretorio", "arguments": {"caminho": "."}}}]
