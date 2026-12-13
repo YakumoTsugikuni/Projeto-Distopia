@@ -239,7 +239,10 @@ def _forced_call(
     text = messages[-1]["content"]
     # Memória permanente: ferramentas ocultas (não vão ao modelo), valem para qualquer conta com
     # ferramentas neste turno (o esforço baixo não tem nenhuma).
-    call = intent.memory_call(text, context.memories) if tools_on and context.user_id else None
+    call = None
+    if tools_on and context.user_id:
+        saved = tuple(m if isinstance(m, str) else m[0] for m in context.memories)
+        call = intent.memory_call(text, saved) or intent.memory_read_call(text) or intent.clock_call(text)
     if call is None and "listar_diretorio" in offered:
         call = intent.listing_call(text)
     if call is None and "buscar_documentos" in offered:
@@ -253,24 +256,30 @@ UNASKED_LISTING_NOTE = (
     "[Aviso do sistema] O usuário não pediu para ver pastas nem arquivos do computador. Responda à pergunta "
     "dele diretamente, sem ferramentas."
 )
-_CURRENT_DIR = {"", ".", "./", ".\\"}
 
 
 def _drop_unasked_listing(calls: list[dict], request: str) -> list[dict]:
-    """Tira listar_diretorio(".") quando o pedido não fala de pasta, arquivo ou caminho.
+    """Tira listar_diretorio quando o pedido não fala de pasta, arquivo ou caminho.
 
-    Só a pasta atual (o chute do modelo): um caminho dito explicitamente passa sempre.
+    Qualquer caminho, não só a pasta atual: em "Liste 3 linguagens" o modelo também inventava
+    "<pasta liberada>\\linguagens" (caso real). Um caminho dito pelo usuário conta como falar de
+    arquivos (intent.mentions_files), então nunca é barrado.
     """
     if intent.mentions_files(request):
         return calls
-    return [
-        call
-        for call in calls
-        if not (
-            (call.get("function") or {}).get("name") == "listar_diretorio"
-            and str(((call.get("function") or {}).get("arguments") or {}).get("caminho", "")).strip() in _CURRENT_DIR
-        )
-    ]
+    return [call for call in calls if (call.get("function") or {}).get("name") != "listar_diretorio"]
+
+
+HIDDEN_TOOL_NOTE = (
+    "[Aviso do sistema] Essa ferramenta não está disponível para você: a memória só muda quando o usuário "
+    "pede com as próprias palavras. Nada foi alterado por você. Responda ao usuário sem ferramentas, com base "
+    "no último resultado acima (se for uma lista, mostre-a e pergunte qual item ele quer)."
+)
+
+
+def _is_hidden(call: dict) -> bool:
+    tool = tools.TOOLS.get(str((call.get("function") or {}).get("name", "")))
+    return tool is not None and tool.hidden
 
 
 def _last_document_query(messages: list[dict]) -> str | None:
@@ -335,6 +344,7 @@ async def run(
         truncated = False
         streaming: bool | None = None  # None = ainda não decidido
         stream = _TextStream(parse_calls=options.tools)
+        by_backend = bool(forced)  # estas chamadas vieram do backend, não do modelo
         if forced:  # pedido inequívoco (listar pasta, perguntar a um documento): o backend chama, o modelo só responde
             calls, forced = forced, None
         loop_cut: int | None = None
@@ -436,6 +446,15 @@ async def run(
                 continue
             calls = kept
 
+        if not by_backend and (hidden := [c for c in calls if _is_hidden(c)]):
+            # O modelo copiou do histórico uma ferramenta oculta (caso real: apagou da memória um item
+            # que o usuário não escolheu). Só o backend as chama; a chamada some e ele responde sem ela.
+            calls = [c for c in calls if c not in hidden]
+            if not calls:
+                if content:
+                    yield {"type": "retract"}
+                messages.append({"role": "user", "content": HIDDEN_TOOL_NOTE})
+                continue
         messages.append({"role": "assistant", "content": content, "tool_calls": calls})
         for call in calls:
             called_any = True

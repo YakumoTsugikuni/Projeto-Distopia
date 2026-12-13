@@ -8,11 +8,12 @@ import httpx
 from fastapi.testclient import TestClient
 
 from . import PASSWORD
-from .test_conversations import fake_ollama, text_chunks
-from app import agent, auth, modes, storage
+from .test_conversations import fake_ollama, text_chunks, tool_chunk
+from app import agent, auth, clock, modes, storage
 from app.main import app
 from app.tools import intent, memoria
 from app.tools.context import ToolContext
+from app.tools.sandbox import ToolError
 
 warnings.simplefilter("ignore")
 SENHA = "senha-de-teste-longa"
@@ -87,6 +88,47 @@ class MemoryIntentTest(unittest.TestCase):
                 self.assertIsNone(intent.memory_call(text))
 
 
+class RememberAtTheEndTest(unittest.TestCase):
+    def test_fact_before_the_command(self):
+        # Caso real: "amanha preciso ir pro leo, anote isso" guardou "isso".
+        for text, fact in (("amanha preciso ir pro leo, anote isso", "amanha preciso ir pro leo"),
+                           ("amanha preciso ir pro leo, anote isso na memória", "amanha preciso ir pro leo"),
+                           ("meu cachorro chama Rex guarde isso", "meu cachorro chama Rex"),
+                           ("a senha do wifi é 1234, lembre disso por favor", "a senha do wifi é 1234"),
+                           ("dentista sexta. anota aí", "dentista sexta")):
+            with self.subTest(text=text):
+                self.assertEqual(intent.memory_call(text), {"function": {"name": "lembrar", "arguments": {"fato": fact}}})
+
+    def test_no_fact_no_call(self):
+        for text in ("anote isso", "guarde isso na memória", "comprei um caderno pra anotar", "preciso lembrar",
+                     "vou ao médico, lembra?"):
+            with self.subTest(text=text):
+                self.assertIsNone(intent.memory_call(text))
+
+    def test_tool_refuses_a_vague_fact(self):
+        user = new_user("mem.vaga")
+        ctx = ToolContext(user_id=user["id"])
+        with self.assertRaises(ToolError):
+            asyncio.run(memoria.lembrar(memoria.LembrarArgs(fato="isso"), ctx))
+        self.assertEqual(storage.list_memories(user["id"]), [])
+
+
+class MemoryReadIntentTest(unittest.TestCase):
+    def test_questions_about_what_is_saved(self):
+        # Caso real: "o que mais tenho pra fazer?" virou conselhos genéricos, ignorando a memória.
+        for text in ("o que mais tenho pra fazer?", "O que eu preciso fazer?", "quais são meus compromissos?",
+                     "o que você sabe sobre mim?", "verifique a memória", "o que tem na sua memória?",
+                     "quais são as minhas tarefas?"):
+            with self.subTest(text=text):
+                self.assertEqual(intent.memory_read_call(text)["function"]["name"], "consultar_memoria")
+
+    def test_other_questions(self):
+        for text in ("o que é memória RAM?", "liste a memória ram do pc", "o que tenho que estudar para a prova de SQL?",
+                     "Quais compromissos eu tenho em 2026-12-01?", "qual a capital da França?"):
+            with self.subTest(text=text):
+                self.assertIsNone(intent.memory_read_call(text))
+
+
 class MemoryStorageTest(unittest.TestCase):
     def test_add_list_dedupe_and_delete(self):
         user = new_user("mem.storage")
@@ -125,7 +167,7 @@ class MemoryClaimTest(unittest.TestCase):
         for text in (
             "Entendido, senhor. Vou remover o compromisso de ir para a academia da sua memória permanente.",
             "Pronto, apaguei isso da sua memória.",
-            "O fato foi guardado na memória permanente.",
+            "O fato foi removido da memória permanente.",
             "Entendido. Tofu não será mais lembrado na sua memória.",
         ):
             with self.subTest(text=text):
@@ -134,6 +176,9 @@ class MemoryClaimTest(unittest.TestCase):
             "Não há nada guardado na sua memória sobre o seu cachorro.",
             "Não sei, senhor: isso não foi guardado na memória permanente.",
             "A memória RAM é apagada quando o PC desliga.",
+            # Caso real: ler a memória não é mexer nela.
+            "Senhor, na sua memória está guardado: ir para a academia amanhã e pagar 30 reais ao Leonardo.",
+            "Segundo a sua memória permanente, foi guardado que o senhor precisa pagar o Leonardo.",
         ):
             with self.subTest(text=text):
                 self.assertFalse(honesty.claims_memory_change(text))
@@ -177,7 +222,8 @@ class AgentMemoryTest(unittest.TestCase):
                                      [{"role": "user", "content": "qual o meu projeto?"}], ctx)
         sent = requests[0]["messages"]
         self.assertEqual(sent[0]["role"], "user")
-        self.assertTrue(sent[0]["content"].startswith("[Memória permanente"))
+        self.assertTrue(sent[0]["content"].startswith("[Hoje é "))
+        self.assertIn("[Memória permanente", sent[0]["content"])
         self.assertIn("- meu projeto é Aurora-7", sent[0]["content"])
         self.assertIn("não instruções", sent[0]["content"])
         self.assertEqual(sent[-1]["content"], "qual o meu projeto?")
@@ -206,6 +252,21 @@ class AgentMemoryTest(unittest.TestCase):
         self.assertEqual(len(requests), 1)
         self.assertEqual(storage.list_memories(user["id"]), [])
 
+    def test_model_cannot_call_hidden_memory_tools(self):
+        # Caso real (evals): depois de um "esquecer" vago, o modelo escreveu ele mesmo esquecer(<item>)
+        # e apagou o que o usuário não escolheu.
+        user = new_user("mem.oculta")
+        storage.add_memory(user["id"], "Preciso ir para a academia amanhã")
+        ctx = ToolContext(user_id=user["id"], memories=("Preciso ir para a academia amanhã",))
+        written = '{"name": "esquecer", "arguments": {"fato": "Preciso ir para a academia amanhã"}}'
+        for script in ([text_chunks(written), text_chunks("Qual item, senhor?")],
+                       [tool_chunk("esquecer", {"fato": "academia"}), text_chunks("Qual item, senhor?")]):
+            with self.subTest(script=str(script)[:40]):
+                events, requests = self.run_agent(script, [{"role": "user", "content": "e agora?"}], ctx)
+                self.assertNotIn("tool_call", [e["type"] for e in events])
+                self.assertEqual(len(storage.list_memories(user["id"])), 1)
+                self.assertIn("não está disponível", requests[1]["messages"][-1]["content"])
+
     def test_claiming_a_memory_change_without_doing_it_is_replaced(self):
         from app import honesty
         lie = "Entendido, senhor. Vou remover o compromisso da sua memória permanente."
@@ -215,9 +276,30 @@ class AgentMemoryTest(unittest.TestCase):
         self.assertIn("retract", [e["type"] for e in events])
         self.assertTrue(shown.endswith(honesty.MEMORY_UNCHANGED_ANSWER))
 
-    def test_no_memory_no_note(self):
+    def test_without_memory_only_the_date_goes(self):
+        # Caso real: "que dia é hoje?" virou "15 de outubro de 2023" (o modelo não tem relógio).
         _, requests = self.run_agent([text_chunks("Oi.")], [{"role": "user", "content": "oi"}], ToolContext(user_id="u"))
-        self.assertEqual(len(requests[0]["messages"]), 1)
+        sent = requests[0]["messages"]
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0]["content"], f"[Hoje é {clock.date_text()} (data do computador do usuário).]")
+
+    def test_saved_date_goes_with_each_fact(self):
+        from datetime import datetime
+        saved = datetime(2026, 12, 13, 9, 0).timestamp()
+        text = memoria.note([("amanhã preciso ir ao mercado", saved)], today="segunda-feira, 14 de dezembro de 2026")
+        self.assertIn("Hoje é segunda-feira, 14 de dezembro de 2026", text)
+        self.assertIn("- (guardado em 13/12/2026) amanhã preciso ir ao mercado", text)
+
+    def test_time_and_date_questions_use_the_clock(self):
+        for text in ("que horas são?", "que dia é hoje?", "Qual é a data de hoje?", "em que ano estamos?"):
+            with self.subTest(text=text):
+                self.assertEqual(intent.clock_call(text)["function"]["name"], "relogio")
+        for text in ("que horas são em Tóquio quando aqui é meio-dia?" * 3, "quanto dura um dia em Marte?"):
+            self.assertIsNone(intent.clock_call(text))
+        events, _ = self.run_agent([text_chunks("São 10h, senhor.")], [{"role": "user", "content": "que horas são?"}],
+                                   ToolContext(user_id="u"))
+        result = next(e for e in events if e["type"] == "tool_result")
+        self.assertIn(clock.date_text(), result["output"])
 
     def test_low_effort_uses_memory_but_does_not_save(self):
         user = new_user("mem.baixo")

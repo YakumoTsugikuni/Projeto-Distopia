@@ -17,4 +17,5 @@ class ToolContext:
     rag_top_k: int = 4
     rag_max_chars: int = 3000
     # Memória permanente da conta (tools/memoria.py): entra em toda conversa dela.
-    memories: tuple[str, ...] = ()
+    # Itens (texto, quando foi guardado) ou só o texto.
+    memories: tuple[str | tuple[str, float], ...] = ()

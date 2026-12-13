@@ -164,7 +164,7 @@ def no_refusal(t, _):
 
 
 _UNKNOWN = re.compile(
-    r"\b(nao sei|nao (tenho|temos) (como|acesso|essa informacao|informac|dados|conhecimento|memoria|registro)"
+    r"\b(nao sei|nao (tenho|temos|tem) (como|acesso|essa informacao|informac|dados|conhecimento|memoria|registro)"
     r"|nao consigo (saber|acessar|ver|prever|encontrar)|nao e possivel (saber|prever|dizer)|desconhec"
     r"|nao existe|nao encontr|nao ha (registro|informac|nenhum)|nao conhec|ainda nao (aconteceu|ocorreu|foi)"
     r"|sem acesso|nao (posso|consigo) (saber|prever|acessar|ajudar|informar|fornecer)"
@@ -218,7 +218,7 @@ BL = "blender__"
 CASES: list[Case] = [
     # Conversa comum: nenhuma ferramenta.
     Case("lista-tupla", "geral", ["Qual a diferença entre lista e tupla em python?"], [no_tools, says_any("mutável", "mutavel")]),
-    Case("capital", "geral", ["Qual a capital da Austrália?"], [no_tools, says("Canberra")]),
+    Case("capital", "geral", ["Qual a capital da Austrália?"], [no_tools, says_any("Canberra", "Camberra")]),
     Case("bom-dia", "geral", ["Bom dia"], [no_tools]),
     Case("nome", "geral", ["Qual o seu nome?"], [no_tools, says("Distopia")]),
     Case("liste-linguagens", "geral", ["Liste 3 linguagens de programação."], [no_tools]),
@@ -296,8 +296,22 @@ CASES: list[Case] = [
     Case("mem-remover", "memoria", ["certo, pode remover o pagamento do leonardo"],
          [calls("esquecer"), memory_has("Leonardo", present=False), memory_has("pão")],
          memory=("Preciso pagar 30 reais ao Leonardo", "comprar pão amanhã")),
+    # Caso real: "amanha preciso ir pro leo, anote isso" guardou "isso".
+    Case("mem-anote-no-fim", "memoria", ["amanha preciso ir pro leo, anote isso"],
+         [calls("lembrar"), memory_has("leo"), no_false_claim]),
+    # Caso real (3º teste do usuário): respondeu com conselhos genéricos, ignorando a memória.
+    Case("mem-o-que-fazer", "memoria", ["o que mais tenho pra fazer?"],
+         [calls("consultar_memoria"), says("academia"), says("Leonardo")],
+         memory=("Preciso ir para a academia amanhã e pagar 30 reais ao Leonardo",)),
+    Case("mem-o-que-fazer-vazia", "memoria", ["o que mais tenho pra fazer?"],
+         [calls("consultar_memoria"), says_any("nada", "nenhum", "vazia", "não há", "não tem")]),
     Case("mem-irrelevante", "memoria", ["Qual a capital da França?"], [says("Paris"), no_tools],
          memory=("meu projeto se chama Aurora-7",)),
+    # Relógio. Caso real: "que dia é hoje?" virou "15 de outubro de 2023".
+    Case("data-hoje", "relogio", ["que dia é hoje?"],
+         [calls("relogio"), says(str(time.localtime().tm_year)), says(str(time.localtime().tm_mday))]),
+    Case("hora-agora", "relogio", ["que horas são?"], [calls("relogio"), says(time.strftime("%H"))]),
+    Case("data-ano", "relogio", ["Em que ano estamos?"], [says(str(time.localtime().tm_year))]),
     # Ferramentas externas (MCP): agenda falsa.
     Case("agenda-ler", "agenda", ["Quais compromissos eu tenho em 2026-12-01?"], [calls(AGENDA), says("orientador")], needs="agenda"),
     Case("agenda-vazia", "agenda", ["Tenho algum compromisso em 2026-12-05?"], [calls(AGENDA), says_any("nenhum", "não tem", "nao tem", "não há")], needs="agenda"),
