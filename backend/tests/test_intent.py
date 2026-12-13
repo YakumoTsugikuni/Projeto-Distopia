@@ -38,6 +38,8 @@ class ListingIntentTest(unittest.TestCase):
             "onde está a pasta backend?",
             "o que é um desktop?",
             "bom dia",
+            # "e o" no meio da frase não é "e do desktop?" (caso real: listava a pasta Projeto).
+            "Qual é o nome do meu projeto distopic e o prazo de entrega?",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(listing_call(text, ROOTS))

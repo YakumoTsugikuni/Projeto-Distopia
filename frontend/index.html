@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="dark">
   <title>Distopia</title>
   <link rel="icon" href="favicon.ico">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <!-- Ícones: um único sprite inline, referenciado com <use>. Sem requisições extras. -->
@@ -257,6 +257,22 @@
     </header>
 
     <section class="panel-section">
+      <h3>Memória <span id="memory-count" class="count"></span></h3>
+      <p class="panel-lead">Fatos que a Distopia lembra em todas as suas conversas. No chat, diga “lembre que…” para guardar e “esqueça que…” para apagar. Só você vê esta lista.</p>
+      <div id="memory-items" class="rows"></div>
+      <form id="memory-form" class="stack">
+        <label class="field">
+          <span class="field-label">Novo fato</span>
+          <input id="memory-input" type="text" maxlength="300" autocomplete="off" placeholder="Ex.: meu projeto principal se chama Aurora-7" required>
+        </label>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">Guardar</button>
+          <p id="memory-result" class="result" role="status"></p>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel-section">
       <h3>Trocar minha senha</h3>
       <form id="own-password-form" class="stack">
         <label class="field">
@@ -305,6 +321,6 @@
     </section>
   </dialog>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

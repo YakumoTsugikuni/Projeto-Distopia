@@ -104,6 +104,30 @@ def announces_without_doing(answer: str) -> bool:
     return bool(text) and len(text) <= _ANNOUNCE_MAX and not text.endswith("?") and bool(_ANNOUNCE.search(text))
 
 
+# Memória permanente: só o backend grava ou apaga (tools/memoria.py). Se nenhuma dessas ferramentas
+# rodou no turno e a resposta diz que mexeu (ou vai mexer) na memória, é mentira. Caso real:
+# "Vou remover o compromisso … da sua memória permanente" e o item continuou lá.
+_MEMORY_PLACE = re.compile(r"\b(memoria permanente|(sua|minha) memoria)\b")
+# Só a ação (feita ou anunciada): "não há nada guardado na sua memória" é um "não sei" legítimo.
+_MEMORY_VERB = r"(remov|apag|tir|exclu|delet|guard|anot|salv|adicion|registr|grav|memoriz)"
+_MEMORY_CHANGE = re.compile(
+    rf"\b((vou|irei|ja vou|vamos)\s+(agora\s+)?{_MEMORY_VERB}\w*"
+    r"|(removi|apaguei|tirei|exclui|deletei|guardei|anotei|salvei|adicionei|registrei|gravei|memorizei)"
+    rf"|(?<!nao )(foi|foram|esta|estao|sera|serao)\s+(devidamente\s+)?{_MEMORY_VERB}\w*(d[oa]s?)\b"
+    r"|nao sera mais lembrad)"
+)
+MEMORY_UNCHANGED_ANSWER = (
+    "Não alterei sua memória permanente, senhor. Para guardar, diga \"lembre que…\"; para apagar, "
+    "\"esqueça que…\" ou \"tire … da memória\". Também é possível apagar em Conta → Memória."
+)
+
+
+def claims_memory_change(answer: str) -> bool:
+    """A resposta afirma ou anuncia ter guardado/apagado algo na memória permanente?"""
+    text = _plain(answer)
+    return bool(_MEMORY_PLACE.search(text)) and bool(_MEMORY_CHANGE.search(text))
+
+
 def _plain(text: str) -> str:
     text = unicodedata.normalize("NFD", text)
     return "".join(c for c in text if unicodedata.category(c) != "Mn").casefold()
