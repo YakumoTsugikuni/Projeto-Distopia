@@ -108,12 +108,13 @@ def announces_without_doing(answer: str) -> bool:
 # rodou no turno e a resposta diz que mexeu (ou vai mexer) na memória, é mentira. Caso real:
 # "Vou remover o compromisso … da sua memória permanente" e o item continuou lá.
 _MEMORY_PLACE = re.compile(r"\b(memoria permanente|(sua|minha) memoria)\b")
-# Só a ação (feita ou anunciada): "não há nada guardado na sua memória" é um "não sei" legítimo.
+# Só a ação (feita ou anunciada). Ler a memória é legítimo: "não há nada guardado na sua memória",
+# "na sua memória está guardado: academia…" (caso real: a 1ª versão desta trava trocava essa resposta).
 _MEMORY_VERB = r"(remov|apag|tir|exclu|delet|guard|anot|salv|adicion|registr|grav|memoriz)"
 _MEMORY_CHANGE = re.compile(
     rf"\b((vou|irei|ja vou|vamos)\s+(agora\s+)?{_MEMORY_VERB}\w*"
     r"|(removi|apaguei|tirei|exclui|deletei|guardei|anotei|salvei|adicionei|registrei|gravei|memorizei)"
-    rf"|(?<!nao )(foi|foram|esta|estao|sera|serao)\s+(devidamente\s+)?{_MEMORY_VERB}\w*(d[oa]s?)\b"
+    r"|(?<!nao )(foi|foram|sera|serao)\s+(devidamente\s+)?(removid|apagad|tirad|excluid|deletad)[oa]s?\b"
     r"|nao sera mais lembrad)"
 )
 MEMORY_UNCHANGED_ANSWER = (

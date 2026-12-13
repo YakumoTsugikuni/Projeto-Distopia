@@ -193,6 +193,14 @@ TOOLS: dict[str, Tool] = {
             hidden=True,
         ),
         Tool(
+            name="consultar_memoria",
+            description="Lê a memória permanente do usuário.",
+            args_model=memoria.ConsultarArgs,
+            context_handler=memoria.consultar,
+            risk=Risk.READ,
+            hidden=True,
+        ),
+        Tool(
             name="esquecer",
             description="Apaga um fato da memória permanente do usuário.",
             args_model=memoria.EsquecerArgs,

@@ -122,6 +122,24 @@ _FORGET_ANY = re.compile(
 )
 _QUESTION = re.compile(r"^\s*(?:como|o\s+que|por\s*que|qual|quais|quando|onde)\b", re.IGNORECASE)
 _MEMORY_MAX_REQUEST = 400
+# Perguntas sobre o que está guardado: o backend lê a memória antes de o modelo responder.
+_MEMORY_READ = re.compile(
+    r"\b(o que (mais )?(eu )?(tenho (pra|para|a|que)|preciso|devo) fazer"
+    r"|(quais|o que) (sao |e )?(os |as )?meus (compromissos|afazeres|lembretes|pendencias|planos)"
+    r"|(quais|o que) (sao |e )?(as |os )?minhas (tarefas|pendencias|obrigacoes)"
+    r"|o que (voce )?(sabe|lembra|guardou) (sobre|de) mim"
+    r"|o que (tem|ha|esta|ficou)( guardado)? n(a|essa) (sua |minha )?memoria"
+    r"|(verifi\w+|ve[jr]a?|consult\w+|olh\w+|cheq\w+|mostr\w+|list\w+|le[ir]a?) (a |na |minha |sua |a sua |a minha )+memoria)\b"
+    r"(?! (ram|virtual|de video|do (pc|computador|celular)))"  # memória do hardware é outra coisa
+)
+
+
+def memory_read_call(text: str) -> dict | None:
+    """consultar_memoria pelo backend em "o que tenho pra fazer?", "o que você sabe sobre mim?"…"""
+    norm = _norm(text)
+    if len(norm) > 200 or not _MEMORY_READ.search(norm):
+        return None
+    return {"function": {"name": "consultar_memoria", "arguments": {}}}
 
 
 def _clean_fact(text: str) -> str:

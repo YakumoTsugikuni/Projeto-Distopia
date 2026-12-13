@@ -296,6 +296,12 @@ CASES: list[Case] = [
     Case("mem-remover", "memoria", ["certo, pode remover o pagamento do leonardo"],
          [calls("esquecer"), memory_has("Leonardo", present=False), memory_has("pão")],
          memory=("Preciso pagar 30 reais ao Leonardo", "comprar pão amanhã")),
+    # Caso real (3º teste do usuário): respondeu com conselhos genéricos, ignorando a memória.
+    Case("mem-o-que-fazer", "memoria", ["o que mais tenho pra fazer?"],
+         [calls("consultar_memoria"), says("academia"), says("Leonardo")],
+         memory=("Preciso ir para a academia amanhã e pagar 30 reais ao Leonardo",)),
+    Case("mem-o-que-fazer-vazia", "memoria", ["o que mais tenho pra fazer?"],
+         [calls("consultar_memoria"), says_any("nada", "nenhum", "vazia", "não há", "não tem")]),
     Case("mem-irrelevante", "memoria", ["Qual a capital da França?"], [says("Paris"), no_tools],
          memory=("meu projeto se chama Aurora-7",)),
     # Ferramentas externas (MCP): agenda falsa.

@@ -87,6 +87,22 @@ class MemoryIntentTest(unittest.TestCase):
                 self.assertIsNone(intent.memory_call(text))
 
 
+class MemoryReadIntentTest(unittest.TestCase):
+    def test_questions_about_what_is_saved(self):
+        # Caso real: "o que mais tenho pra fazer?" virou conselhos genéricos, ignorando a memória.
+        for text in ("o que mais tenho pra fazer?", "O que eu preciso fazer?", "quais são meus compromissos?",
+                     "o que você sabe sobre mim?", "verifique a memória", "o que tem na sua memória?",
+                     "quais são as minhas tarefas?"):
+            with self.subTest(text=text):
+                self.assertEqual(intent.memory_read_call(text)["function"]["name"], "consultar_memoria")
+
+    def test_other_questions(self):
+        for text in ("o que é memória RAM?", "liste a memória ram do pc", "o que tenho que estudar para a prova de SQL?",
+                     "Quais compromissos eu tenho em 2026-12-01?", "qual a capital da França?"):
+            with self.subTest(text=text):
+                self.assertIsNone(intent.memory_read_call(text))
+
+
 class MemoryStorageTest(unittest.TestCase):
     def test_add_list_dedupe_and_delete(self):
         user = new_user("mem.storage")
@@ -125,7 +141,7 @@ class MemoryClaimTest(unittest.TestCase):
         for text in (
             "Entendido, senhor. Vou remover o compromisso de ir para a academia da sua memória permanente.",
             "Pronto, apaguei isso da sua memória.",
-            "O fato foi guardado na memória permanente.",
+            "O fato foi removido da memória permanente.",
             "Entendido. Tofu não será mais lembrado na sua memória.",
         ):
             with self.subTest(text=text):
@@ -134,6 +150,9 @@ class MemoryClaimTest(unittest.TestCase):
             "Não há nada guardado na sua memória sobre o seu cachorro.",
             "Não sei, senhor: isso não foi guardado na memória permanente.",
             "A memória RAM é apagada quando o PC desliga.",
+            # Caso real: ler a memória não é mexer nela.
+            "Senhor, na sua memória está guardado: ir para a academia amanhã e pagar 30 reais ao Leonardo.",
+            "Segundo a sua memória permanente, foi guardado que o senhor precisa pagar o Leonardo.",
         ):
             with self.subTest(text=text):
                 self.assertFalse(honesty.claims_memory_change(text))

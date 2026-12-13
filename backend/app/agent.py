@@ -239,7 +239,9 @@ def _forced_call(
     text = messages[-1]["content"]
     # Memória permanente: ferramentas ocultas (não vão ao modelo), valem para qualquer conta com
     # ferramentas neste turno (o esforço baixo não tem nenhuma).
-    call = intent.memory_call(text, context.memories) if tools_on and context.user_id else None
+    call = None
+    if tools_on and context.user_id:
+        call = intent.memory_call(text, context.memories) or intent.memory_read_call(text)
     if call is None and "listar_diretorio" in offered:
         call = intent.listing_call(text)
     if call is None and "buscar_documentos" in offered:
