@@ -82,4 +82,4 @@ async def run_turn(
             log.exception("Falha ao gravar a resposta da conversa %s", conversation_id)
         else:
             if finished:  # conversa longa: resume o início em segundo plano
-                memory.schedule(client, conversation_id, options.num_ctx, options.history_chars)
+                memory.schedule(client, conversation_id, options.num_ctx)
