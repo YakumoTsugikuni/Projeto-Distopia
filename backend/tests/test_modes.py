@@ -214,11 +214,12 @@ class PreferencesApiTest(unittest.TestCase):
 
 class RunTurnTest(unittest.TestCase):
     def test_summary_uses_the_turn_context_size(self):
+        # Só o num_ctx vem do turno; o orçamento que decide quando resumir é sempre o fixo.
         from app import memory
 
         seen = {}
         original = memory.schedule
-        memory.schedule = lambda client, cid, num_ctx=None, budget=None: seen.update(num_ctx=num_ctx, budget=budget)
+        memory.schedule = lambda client, cid, *rest: seen.update(args=rest)
         try:
             conv = storage.create_conversation(ADMIN["id"])
             storage.add_message(conv["id"], "user", "oi")
@@ -232,4 +233,4 @@ class RunTurnTest(unittest.TestCase):
             asyncio.run(go())
         finally:
             memory.schedule = original
-        self.assertEqual(seen, {"num_ctx": 8192, "budget": options.history_chars})
+        self.assertEqual(seen, {"args": (8192,)})

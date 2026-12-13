@@ -64,6 +64,25 @@ class PlanFoldTest(unittest.TestCase):
         self.assertIsNone(memory.plan_fold("", self.turns(["user", "assistant"], huge)))
 
 
+class MergeSummaryTest(unittest.TestCase):
+    def test_sections_merge_without_duplicates(self):
+        first = "Fatos do usuário:\n- prazo 19 de março\nAssuntos:\n- login"
+        merged = memory.merge_summary(first, "**Fatos do usuário:**\n- prazo 19 de março\n- porta 8743\nAssuntos:\n- cache")
+        self.assertEqual(merged, "Fatos do usuário:\n- prazo 19 de março\n- porta 8743\nAssuntos:\n- login\n- cache")
+
+    def test_text_without_headers_counts_as_topics(self):
+        self.assertEqual(memory.merge_summary("", "o usuário prefere Java"), "Assuntos:\n- o usuário prefere Java")
+
+    def test_over_the_limit_old_topics_go_first_and_facts_stay(self):
+        facts = "Fatos do usuário:\n- porta 8743\nAssuntos:\n"
+        old = facts + "\n".join(f"- assunto antigo {i} " + "z" * 80 for i in range(60))
+        merged = memory.merge_summary(old, "Assuntos:\n- assunto novo")
+        self.assertLessEqual(len(merged), memory.MAX_SUMMARY_CHARS)
+        self.assertIn("- porta 8743", merged)
+        self.assertIn("- assunto novo", merged)
+        self.assertNotIn("assunto antigo 0 ", merged)
+
+
 class SummaryTest(unittest.TestCase):
     def test_long_conversation_gets_summarized_and_context_shrinks(self):
         cid = long_conversation(12, memory.SUMMARIZE_AT // 8)
@@ -98,6 +117,33 @@ class SummaryTest(unittest.TestCase):
         self.assertTrue(saved)
         self.assertIn("RESUMO-1", seen[0]["messages"][1]["content"])
         self.assertIn("RESUMO-2", storage.context_messages(cid)[0]["content"])
+
+    def test_previous_summary_is_kept_word_for_word(self):
+        # Caso real (evals/contexto.py): ao reescrever o resumo, o 7B jogava fora os fatos do início.
+        cid = long_conversation(12, memory.SUMMARIZE_AT // 8)
+        summarize_now(cid, "Fatos do usuário:\n- projeto Aurora-7, porta 8743\nAssuntos:\n- atas de reunião")
+        for i in range(12, 24):
+            storage.add_message(cid, "user" if i % 2 == 0 else "assistant", f"m{i} " + "y" * (memory.SUMMARIZE_AT // 8))
+        summarize_now(cid, "Fatos do usuário:\n- nenhum\nAssuntos:\n- backup noturno")
+        summary = storage.context_messages(cid)[0]["content"]
+        self.assertIn("- projeto Aurora-7, porta 8743", summary)
+        self.assertIn("- atas de reunião", summary)
+        self.assertIn("- backup noturno", summary)
+        self.assertNotIn("nenhum", summary)
+
+    def test_low_effort_turn_does_not_summarize(self):
+        # Com o orçamento do esforço baixo, uma mensagem resumia quase tudo e encolhia a memória.
+        cid = long_conversation(12, memory.SUMMARIZE_AT // 8)
+        transport, seen = fake_summarizer("- x")
+
+        async def go(num_ctx):
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await memory.maybe_summarize(client, cid, num_ctx)
+
+        self.assertFalse(asyncio.run(go(4096)))
+        self.assertEqual(seen, [])
+        self.assertTrue(asyncio.run(go(8192)))
+        self.assertEqual(seen[0]["options"]["num_ctx"], 8192)
 
     def test_short_conversation_does_not_call_the_model(self):
         cid = long_conversation(4, 50)
