@@ -1219,12 +1219,62 @@ $("mcp-reload").addEventListener("click", async (event) => {
   }
 });
 
+// Memória permanente da conta: fatos que entram em todas as conversas.
+function renderMemory(data) {
+  const { items, max_items: maxItems } = data;
+  $("memory-count").textContent = items.length ? `${items.length}/${maxItems}` : "";
+  if (!items.length) {
+    $("memory-items").replaceChildren(el("div", "empty-list", "Nada guardado ainda. Diga “lembre que…” no chat ou use o campo abaixo."));
+    return;
+  }
+  $("memory-items").replaceChildren(
+    ...items.map((item) => {
+      const row = el("div", "row memory-row");
+      const text = el("span", "row-name", item.content);
+      const remove = confirmButton(`Apagar da memória: ${item.content}`, async () => {
+        const response = await fetch(`/api/me/memory/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+        if (response.ok) renderMemory(await response.json());
+        else await loadMemory();
+      });
+      row.append(text, el("span", "row-meta", formatDate(item.created_at)), remove);
+      return row;
+    })
+  );
+}
+
+async function loadMemory() {
+  const response = await fetch("/api/me/memory");
+  if (response.status === 401) return showLogin();
+  if (response.ok) renderMemory(await response.json());
+}
+
+$("memory-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = $("memory-input");
+  const result = $("memory-result");
+  const button = event.submitter;
+  if (button) button.disabled = true;
+  try {
+    const response = await jsonRequest("/api/me/memory", { content: input.value.trim() });
+    if (!response.ok) {
+      showResult(result, await responseMessage(response, "Não foi possível guardar."), false);
+      return;
+    }
+    renderMemory(await response.json());
+    input.value = "";
+    showResult(result, "Guardado.", true);
+  } finally {
+    if (button) button.disabled = false;
+  }
+});
+
 $("open-account").addEventListener("click", async () => {
   closeDrawer();
   $("own-password-result").textContent = "";
   $("new-user-result").textContent = "";
   $("mcp-result").textContent = "";
-  await Promise.all([loadUsers(), loadMcp()]);
+  $("memory-result").textContent = "";
+  await Promise.all([loadUsers(), loadMcp(), loadMemory()]);
   $("account-dialog").showModal();
 });
 

@@ -17,9 +17,11 @@ from .procurar import _norm
 
 # "Área de Trabalho" é como o Windows em português chama o Desktop.
 _SYNONYMS = {"area de trabalho": "desktop"}
+# "e do desktop?" só abrindo a mensagem (pergunta de continuação): no meio da frase, "o nome do meu
+# projeto e o prazo" virava listar a pasta Projeto (caso real dos evals de memória).
 _LIST = re.compile(
     r"\b(list\w*|mostr\w*|exib\w*|o que (tem|ha|existe)|conteudo|quais (sao )?(as )?(pastas|arquivos)|"
-    r"(pastas|arquivos) (do|da|de|no|na)|e (do|da|no|na|o|a))\b"
+    r"(pastas|arquivos) (do|da|de|no|na))\b|^\s*e (do|da|no|na|o|a)\b"
 )
 _OTHER_ACTION = re.compile(r"\b(cri\w*|apag\w*|delet\w*|remov\w*|mov\w*|renome\w*|salv\w*|escrev\w*|edit\w*|abr\w*|le(ia|r)?)\b")
 _PATH = re.compile(r"(?<![\w])([a-z]:(?:\\[^\n\"'?*<>|]*)?)(?![\w])", re.IGNORECASE)
@@ -87,6 +89,73 @@ def followup_document_call(text: str, previous_query: str | None) -> dict | None
         return None
     query = f"{previous_query.strip()} {text.strip()}"[:500]
     return {"function": {"name": "buscar_documentos", "arguments": {"consulta": query}}}
+
+
+# Memória permanente. Guardar: o pedido tem de COMEÇAR pelo comando ("lembre que…"), depois de no
+# máximo uma saudação curta ("tudo certo, pode…"), para não confundir com "você lembra quando…".
+# Apagar: o comando no começo ("esqueça que…") ou "tirar/apagar … da memória" em qualquer ponto.
+_MEM = r"mem[oó]ria"
+_PREFACE = r"^\s*(?:[^,.!?:\n]{1,30}[,.!]\s+)?(?:por\s+favor\s*,?\s*)?(?:(?:voc[eê]\s+)?(?:pode|poderia)\s+)?"
+_REMEMBER = re.compile(
+    _PREFACE + r"(?:lembr(?:e|ar)(?:-se)?\s+(?:de\s+)?que|guard(?:e|ar)|anot(?:e|ar)|memoriz(?:e|ar)"
+    r"|salv(?:e|ar)\s+(?:isto\s+|isso\s+)?(?:na|em)\s+(?:sua\s+)?" + _MEM
+    + r"|grav(?:e|ar)\s+(?:isto\s+|isso\s+)?(?:na|em)\s+(?:sua\s+)?" + _MEM + r")"
+    r"(?:\s+(?:isto|isso|esta\s+informa[cç][aã]o|essa\s+informa[cç][aã]o))?"
+    r"(?:\s+(?:na|em)\s+(?:sua\s+)?" + _MEM + r")?"
+    r"(?:\s+(?:para|pra)\s+(?:depois|mim|sempre))?(?:\s+que)?\s*[:,\-–]?\s*(?P<fato>.+)",
+    re.IGNORECASE | re.DOTALL,
+)
+_FORGET_START = re.compile(
+    # "esqueça isso" sozinho é "deixa pra lá": precisa dizer o quê ("que…", "sobre…", "o pagamento…").
+    _PREFACE + r"esque[cç](?:a|er)\s+(?:(?:que|o\s+que\s+eu\s+(?:disse|falei)\s+sobre|sobre|de\s+que)\s*[:,\-–]?\s*)?"
+    r"(?P<fato>(?!(?:isso|isto|aquilo|tudo|a[ií]|deixa|esse\s+assunto|essa\s+parte)\b[\s,.!?]*(?:$|[,.!?;]))\S.*)",
+    re.IGNORECASE | re.DOTALL,
+)
+# Pedido de apagar sem citar a memória ("pode remover o pagamento do leonardo"): só vale se o objeto
+# bate com um fato guardado (ver memory_call).
+_DELETE_ANY = re.compile(r"\b(?:remov|tir|apag|exclu|delet|esque[cç])\w*\s+(?P<obj>.+)", re.IGNORECASE | re.DOTALL)
+# "pode tirar os compromissos da memória", "apague da memória a porta do servidor"
+_FORGET_ANY = re.compile(
+    r"\b(?:tir|remov|apag|exclu|delet)\w*\s+(?P<a>.*?)\s*da\s+(?:sua\s+)?" + _MEM
+    + r"\b\s*[:,\-–]?\s*(?P<b>.*)",
+    re.IGNORECASE | re.DOTALL,
+)
+_QUESTION = re.compile(r"^\s*(?:como|o\s+que|por\s*que|qual|quais|quando|onde)\b", re.IGNORECASE)
+_MEMORY_MAX_REQUEST = 400
+
+
+def _clean_fact(text: str) -> str:
+    return text.strip().rstrip(".!").strip()
+
+
+def memory_call(text: str, memories: tuple[str, ...] = ()) -> dict | None:
+    """lembrar/esquecer feitos pelo backend quando o pedido é inequívoco.
+
+    O fato é o texto do usuário depois do comando, sem reescrita do modelo. No esquecer ele pode ser
+    vago ("os compromissos"): a ferramenta procura o fato parecido ou devolve a lista para perguntar.
+    `memories` (os fatos guardados) reconhece "remova o pagamento do leonardo" sem a palavra memória.
+    """
+    from .memoria import best_matches  # import tardio: memoria importa storage
+
+    if len(text) > _MEMORY_MAX_REQUEST:
+        return None
+    fato = None
+    if m := _FORGET_START.match(text):
+        fato = _clean_fact(m.group("fato"))
+    elif not _QUESTION.match(text):
+        if m := _FORGET_ANY.search(text):
+            fato = _clean_fact(f"{m.group('a')} {m.group('b')}")
+        elif memories and not mentions_files(text) and (m := _DELETE_ANY.search(text)):
+            obj = _clean_fact(m.group("obj"))
+            if best_matches(obj, [{"content": c} for c in memories]):
+                fato = obj
+    if fato is not None:
+        return {"function": {"name": "esquecer", "arguments": {"fato": fato or "tudo"}}}
+    if m := _REMEMBER.match(text):
+        fato = _clean_fact(m.group("fato"))
+        if len(fato) >= 2:
+            return {"function": {"name": "lembrar", "arguments": {"fato": fato}}}
+    return None
 
 
 # Palavras que mostram que o pedido é sobre o computador (pastas, arquivos, discos).

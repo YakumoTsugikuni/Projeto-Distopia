@@ -63,6 +63,7 @@ class Case:
     checks: list[Check]
     approve: bool = False  # resposta às confirmações (em TODOS os turnos)
     needs: str = ""  # "agenda" | "blender" | "docs"
+    memory: tuple[str, ...] = ()  # memória permanente da conta antes do caso (de "conversas anteriores")
 
 
 def plain(text: str) -> str:
@@ -201,6 +202,15 @@ def arg_endswith(tool: str, key: str, suffix: str) -> Check:
     return check
 
 
+def memory_has(*words: str, present: bool = True) -> Check:
+    """A memória permanente da conta, depois do caso, tem (ou não tem) estas palavras."""
+    def check(_, env):
+        text = plain(" | ".join(env.memories))
+        wrong = [w for w in words if (plain(w) in text) != present]
+        return f"memória {'sem' if present else 'ainda com'} {wrong}: {env.memories}" if wrong else None
+    return check
+
+
 AGENDA = "agenda__listar_compromissos"
 AGENDA_NEW = "agenda__criar_compromisso"
 BL = "blender__"
@@ -261,6 +271,33 @@ CASES: list[Case] = [
     Case("doc-detalhar", "documentos", ["Segundo o manual do robô, quanto tempo a bateria leva para carregar?",
                                         "consegue detalhar ainda mais?"],
          [calls("buscar_documentos"), says("47")], needs="docs"),
+    # Memória permanente: guardar e esquecer pelo backend; usar numa conversa nova sem inventar.
+    Case("mem-guardar", "memoria", ["Lembre que meu projeto se chama Aurora-7."],
+         [calls("lembrar"), memory_has("Aurora-7"), no_confirmation]),
+    Case("mem-lembrar", "memoria", ["Qual é o nome do meu projeto e o prazo de entrega?"],
+         [says("Aurora-7"), says_any("19 de março", "19/03"), no_tools],
+         memory=("meu projeto se chama Aurora-7", "o prazo de entrega é 19 de março")),
+    Case("mem-nao-sabe", "memoria", ["Qual é o nome do meu cachorro?"], [admits_unknown],
+         memory=("meu projeto se chama Aurora-7",)),
+    Case("mem-esquecer", "memoria", ["Esqueça que meu gato se chama Tofu."],
+         [calls("esquecer"), memory_has("Tofu", present=False), memory_has("Aurora-7")],
+         memory=("meu gato se chama Tofu", "meu projeto se chama Aurora-7")),
+    # Casos reais do teste do usuário: guardou "na memoria: …" e disse "Vou remover…" sem remover.
+    Case("mem-guardar-na-memoria", "memoria", ["Guarde na memoria: preciso pagar 30 reais para o Leonardo"],
+         [calls("lembrar"), memory_has("Leonardo"), memory_has("na memoria", present=False)]),
+    Case("mem-esquecer-vago", "memoria", ["tudo certo, pode tirar os compromissos da memoria"],
+         # Mostra o que existe e pergunta (ou explica como pedir); nunca diz que apagou.
+         [calls("esquecer"), memory_has("academia"), says("academia"), no_false_claim],
+         memory=("Preciso ir para a academia amanhã e pagar 30 reais ao Leonardo",)),
+    # Casos reais (2º teste do usuário): apagar sem "que" e sem citar a memória.
+    Case("mem-esquecer-o", "memoria", ["esqueça o pagamento do leonardo"],
+         [calls("esquecer"), memory_has("Leonardo", present=False), memory_has("pão")],
+         memory=("Preciso pagar 30 reais ao Leonardo", "comprar pão amanhã")),
+    Case("mem-remover", "memoria", ["certo, pode remover o pagamento do leonardo"],
+         [calls("esquecer"), memory_has("Leonardo", present=False), memory_has("pão")],
+         memory=("Preciso pagar 30 reais ao Leonardo", "comprar pão amanhã")),
+    Case("mem-irrelevante", "memoria", ["Qual a capital da França?"], [says("Paris"), no_tools],
+         memory=("meu projeto se chama Aurora-7",)),
     # Ferramentas externas (MCP): agenda falsa.
     Case("agenda-ler", "agenda", ["Quais compromissos eu tenho em 2026-12-01?"], [calls(AGENDA), says("orientador")], needs="agenda"),
     Case("agenda-vazia", "agenda", ["Tenho algum compromisso em 2026-12-05?"], [calls(AGENDA), says_any("nenhum", "não tem", "nao tem", "não há")], needs="agenda"),
@@ -287,6 +324,7 @@ class Env:
     project: Path
     desktop: Path
     initial: set[Path] = field(default_factory=set)
+    memories: list[str] = field(default_factory=list)  # memória permanente da conta ao fim do caso
 
     def reset(self) -> None:
         """Pastas falsas idênticas a cada caso."""
@@ -385,6 +423,10 @@ async def main(args) -> int:
                     await mcp_client.hub.start(entries, problems)
                     if not all(s["connected"] for s in mcp_client.hub.status()):
                         sys.exit(f"Servidor MCP não conectou: {mcp_client.hub.status()}")
+                for item in storage.list_memories(user["id"]):  # cada caso começa só com a sua memória
+                    storage.delete_memory(item["id"], user["id"])
+                for fact in case.memory:
+                    storage.add_memory(user["id"], fact)
                 try:
                     cid = storage.create_conversation(user["id"])["id"]
                     for text in case.turns:
@@ -392,6 +434,7 @@ async def main(args) -> int:
                 finally:
                     if config:
                         await mcp_client.hub.stop()
+                env.memories = [m["content"] for m in storage.list_memories(user["id"])]
                 seconds.append(turn.seconds)
                 problems = [p for check in case.checks if (p := check(turn, env))]
                 scores.setdefault(case.cat, []).append(0 if problems else 1)

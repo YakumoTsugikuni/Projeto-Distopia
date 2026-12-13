@@ -199,6 +199,40 @@ def set_preferences(body: PreferencesBody, user: dict = Depends(auth.current_use
     return _preferences(user["id"])
 
 
+class MemoryBody(BaseModel):
+    content: str = Field(min_length=2, max_length=storage.MEMORY_ITEM_MAX_CHARS)
+
+
+def _memory(user_id: str) -> dict:
+    return {
+        "items": storage.list_memories(user_id),
+        "max_items": storage.MEMORY_MAX_ITEMS,
+        "max_chars": storage.MEMORY_MAX_CHARS,
+    }
+
+
+@app.get("/api/me/memory")
+def get_memory(user: dict = Depends(auth.current_user)):
+    """Memória permanente da conta: só a própria, nunca a de outra (nem para o admin)."""
+    return _memory(user["id"])
+
+
+@app.post("/api/me/memory")
+def add_memory(body: MemoryBody, user: dict = Depends(auth.current_user)):
+    try:
+        storage.add_memory(user["id"], body.content)
+    except storage.MemoryFull:
+        raise HTTPException(409, "A memória está cheia. Apague um fato antes de guardar outro.") from None
+    return _memory(user["id"])
+
+
+@app.delete("/api/me/memory/{memory_id}")
+def delete_memory(memory_id: int, user: dict = Depends(auth.current_user)):
+    if not storage.delete_memory(memory_id, user["id"]):
+        raise HTTPException(404, "Fato não encontrado.")
+    return _memory(user["id"])
+
+
 @app.post("/api/me/password")
 def change_own_password(body: OwnPasswordBody, request: Request, user: dict = Depends(auth.current_user)):
     if not auth.check_own_password(user["id"], body.current_password):

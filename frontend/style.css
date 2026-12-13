@@ -1028,6 +1028,9 @@ dialog { overflow-y: auto; }
 
 /* Servidores MCP: nome em cima, situação (às vezes um erro longo) embaixo. */
 .mcp-row { flex-direction: column; align-items: stretch; gap: 2px; padding-block: var(--s-2); }
+/* Memória: o fato inteiro aparece, quebrando linha, em vez de cortado com "…". */
+.memory-row { align-items: flex-start; }
+.memory-row .row-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
 .mcp-row .row-name { flex: none; font-weight: 600; }
 .mcp-row .muted { overflow-wrap: anywhere; }
 .mcp-row.down .row-name { color: var(--c-red-text); }

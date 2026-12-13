@@ -29,6 +29,7 @@ from . import (
     criar_pasta,
     ler_arquivo,
     listar_diretorio,
+    memoria,
     procurar,
     sandbox,
 )
@@ -73,6 +74,9 @@ class Tool:
     # Ferramentas externas (MCP) trazem o próprio JSON Schema; as internas usam args_model.
     parameters: dict | None = None
     external: bool = False
+    # Não vai na lista do modelo: só o backend a chama, por intenção reconhecida (tools/intent.py).
+    # Cada ferramenta oferecida custa tokens em toda mensagem e mais uma chance de o 7B errar a escolha.
+    hidden: bool = False
 
     @property
     def needs_confirmation(self) -> bool:
@@ -178,6 +182,24 @@ TOOLS: dict[str, Tool] = {
             context_handler=buscar_documentos.run,
             risk=Risk.READ,
         ),
+        # Só mexem na memória da própria conta e só quando ela pede: sem confirmação.
+        # Ocultas: o backend as chama ao reconhecer "lembre que…" / "esqueça que…".
+        Tool(
+            name="lembrar",
+            description="Guarda um fato na memória permanente do usuário, que vale em todas as conversas.",
+            args_model=memoria.LembrarArgs,
+            context_handler=memoria.lembrar,
+            risk=Risk.READ,
+            hidden=True,
+        ),
+        Tool(
+            name="esquecer",
+            description="Apaga um fato da memória permanente do usuário.",
+            args_model=memoria.EsquecerArgs,
+            context_handler=memoria.esquecer,
+            risk=Risk.READ,
+            hidden=True,
+        ),
     )
 }
 
@@ -208,7 +230,7 @@ def available(context: ToolContext) -> list[Tool]:
     """Ferramentas que valem a pena oferecer ao modelo para esta conta, neste turno."""
     offered = []
     for tool in TOOLS.values():
-        if tool.admin_only and not context.is_admin:
+        if tool.hidden or (tool.admin_only and not context.is_admin):
             continue
         # Sem documentos não há o que buscar: nem oferecer evita chamadas inúteis.
         if tool.name == "buscar_documentos" and not context.document_names:

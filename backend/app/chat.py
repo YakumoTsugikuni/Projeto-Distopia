@@ -34,6 +34,7 @@ async def run_turn(
     options = options or modes.resolve()
     history = await anyio.to_thread.run_sync(storage.context_messages, conversation_id)
     names = await anyio.to_thread.run_sync(storage.document_names, user["id"], conversation_id)
+    memories = await anyio.to_thread.run_sync(storage.list_memories, user["id"])
     context = ToolContext(
         user_id=user["id"],
         is_admin=user["is_admin"],
@@ -41,6 +42,7 @@ async def run_turn(
         document_names=tuple(names),
         rag_top_k=options.rag_top_k,
         rag_max_chars=options.rag_max_chars,
+        memories=tuple(m["content"] for m in memories),
     )
 
     segment = ""  # texto do assistente ainda não gravado

@@ -11,7 +11,7 @@ import httpx
 from . import confirmations, honesty, modes, tools
 from .config import settings
 from .ollama_client import chat_stream
-from .tools import intent
+from .tools import intent, memoria
 from .tools.context import ToolContext
 from .tools.sandbox import ToolError, invented_name
 
@@ -224,14 +224,23 @@ async def _no_chunks() -> AsyncIterator[dict]:
     yield  # pragma: no cover - faz desta função um gerador assíncrono vazio
 
 
-def _forced_call(messages: list[dict], schemas: list[dict], context: ToolContext) -> list[dict] | None:
-    """Pedidos inequívocos que o backend atende sem esperar o modelo decidir (ver tools/intent.py)."""
+def _forced_call(
+    messages: list[dict], schemas: list[dict], context: ToolContext, tools_on: bool | None = None
+) -> list[dict] | None:
+    """Pedidos inequívocos que o backend atende sem esperar o modelo decidir (ver tools/intent.py).
+
+    `tools_on`: o turno tem ferramentas (Tipo de Esforço). Padrão: há alguma oferecida.
+    """
+    if tools_on is None:
+        tools_on = bool(schemas)
     if not messages or messages[-1]["role"] != "user":
         return None
     offered = {s["function"]["name"] for s in schemas}
     text = messages[-1]["content"]
-    call = None
-    if "listar_diretorio" in offered:
+    # Memória permanente: ferramentas ocultas (não vão ao modelo), valem para qualquer conta com
+    # ferramentas neste turno (o esforço baixo não tem nenhuma).
+    call = intent.memory_call(text, context.memories) if tools_on and context.user_id else None
+    if call is None and "listar_diretorio" in offered:
         call = intent.listing_call(text)
     if call is None and "buscar_documentos" in offered:
         call = intent.document_call(text, context.document_names) or intent.followup_document_call(
@@ -291,17 +300,21 @@ async def run(
     """
     context = context or ToolContext()
     options = options or modes.resolve()
-    messages = trim_history(history, options.history_chars)
+    # Memória permanente da conta (tools/memoria.py): uma nota no início, fora do orçamento do histórico.
+    memory_note = memoria.note(list(context.memories))
+    messages = trim_history(history, max(options.history_chars - len(memory_note), 1))
     # O modelo só fica sabendo das ferramentas que esta conta pode usar; a
     # permissão é conferida de novo na execução (tools.prepare / tools.run).
     # No esforço baixo não há ferramenta nenhuma (nem a busca nos documentos).
     schemas = tools.ollama_schemas(context) if options.tools else []
-    forced = _forced_call(messages, schemas, context)
+    forced = _forced_call(messages, schemas, context, options.tools)
     request = messages[-1]["content"] if messages and messages[-1]["role"] == "user" else ""
     if request and options.directive:
         # Nota de formato só no pedido ao modelo: `request` (intenção, nomes, travas)
         # continua sendo o texto do usuário, e o banco não vê a nota.
         messages[-1] = {**messages[-1], "content": modes.with_directive(request, options.directive)}
+    if memory_note:  # mensagem própria antes de tudo: intenção e travas continuam lendo só o pedido
+        messages.insert(0, {"role": "user", "content": memory_note})
     # Para as travas de honestidade (honesty.py): há ferramenta de ação? alguma foi tentada? deu certo?
     actions = tuple(
         name
@@ -314,6 +327,7 @@ async def run(
     held_actions = () if options.tools else tuple(t.name for t in tools.available(context) if t.needs_confirmation)
     attempted = acted = retried = False
     called_any = listing_nudged = False  # alguma ferramenta rodou neste turno / já barrou um listar_diretorio
+    memory_touched = False  # lembrar/esquecer rodou neste turno (trava de honestidade da memória)
 
     for _ in range(options.max_steps):
         content = ""
@@ -377,10 +391,17 @@ async def run(
             calls, content = named, ""
 
         if not calls:
+            if not memory_touched and honesty.claims_memory_change(content):
+                # Disse que guardou/apagou (ou que vai) sem nenhuma ferramenta de memória: troca a resposta.
+                yield {"type": "retract"}
+                yield {"type": "token", "text": honesty.MEMORY_UNCHANGED_ANSWER}
+                yield {"type": "done"}
+                return
             nudge = None
             if not retried and schemas and not called_any and honesty.announces_without_doing(content):
                 nudge = honesty.RETRY_ANNOUNCED  # "Vou listar…" e parou: nada foi feito neste turno
-            elif not retried and offers_action:
+            elif not retried and offers_action and not memory_touched:
+                # Com lembrar/esquecer feito, "removido"/"guardado" é verdade: a ação foi na memória.
                 nudge = honesty.retry_message(request, content, attempted=attempted, acted=acted, actions=actions)
                 if truncated and nudge in (honesty.RETRY_DONE, honesty.RETRY_NOT_CALLED):
                     nudge = None  # resposta cortada no teto: um "fiz…" pela metade não basta para julgar
@@ -420,6 +441,7 @@ async def run(
             called_any = True
             function = call.get("function") or {}
             name = str(function.get("name", ""))
+            memory_touched = memory_touched or name in ("lembrar", "esquecer")
             arguments = function.get("arguments") or {}
             yield {"type": "tool_call", "name": name, "args": arguments}
 

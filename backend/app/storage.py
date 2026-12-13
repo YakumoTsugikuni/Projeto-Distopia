@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from .config import settings
 
 DB_PATH = settings.data_dir / "distopia.db"
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 TITLE_MAX = 60
 
 _SCHEMA_V1 = """
@@ -84,6 +84,21 @@ CREATE TABLE user_preferences (
 );
 """
 
+# v5: memória permanente da conta, fatos que o usuário pediu para guardar e que
+# entram em toda conversa dela (ver tools/memoria.py).
+_MIGRATION_V5 = """
+CREATE TABLE user_memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE INDEX idx_user_memories_user ON user_memories(user_id, id);
+"""
+MEMORY_MAX_ITEMS = 20
+MEMORY_MAX_CHARS = 1500  # soma dos fatos: é o que entra em toda conversa
+MEMORY_ITEM_MAX_CHARS = 300
+
 
 @contextmanager
 def _db() -> Iterator[sqlite3.Connection]:
@@ -104,7 +119,8 @@ def init() -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")  # leituras não bloqueiam a escrita
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        for target, script in ((1, _SCHEMA_V1), (2, _MIGRATION_V2), (3, _MIGRATION_V3), (4, _MIGRATION_V4)):
+        for target, script in ((1, _SCHEMA_V1), (2, _MIGRATION_V2), (3, _MIGRATION_V3), (4, _MIGRATION_V4),
+                               (5, _MIGRATION_V5)):
             if version < target:
                 conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {target};\nCOMMIT;")
                 version = target
@@ -430,6 +446,48 @@ def set_summary(conversation_id: str, summary: str, upto: int, expected_upto: in
             "UPDATE conversations SET summary = ?, summary_upto = ? WHERE id = ? AND summary_upto = ?",
             (summary, upto, conversation_id, expected_upto),
         )
+    return cur.rowcount > 0
+
+
+# ---------- Memória permanente da conta ----------
+
+
+class MemoryFull(Exception):
+    """A memória da conta chegou ao teto (itens ou caracteres)."""
+
+
+def list_memories(user_id: str) -> list[dict]:
+    """Fatos guardados pela conta, do mais antigo ao mais recente."""
+    with _db() as db:
+        rows = db.execute(
+            "SELECT id, content, created_at FROM user_memories WHERE user_id = ? ORDER BY id", (user_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_memory(user_id: str, content: str) -> tuple[dict, bool]:
+    """Guarda um fato. (item, criado). Um fato igual já guardado não é repetido.
+
+    Lança MemoryFull se passar do teto: nada é apagado sem o usuário pedir.
+    """
+    content = " ".join(content.split())[:MEMORY_ITEM_MAX_CHARS]
+    with _db() as db:
+        rows = db.execute("SELECT id, content, created_at FROM user_memories WHERE user_id = ?", (user_id,)).fetchall()
+        for row in rows:
+            if row["content"].casefold() == content.casefold():
+                return dict(row), False
+        if len(rows) >= MEMORY_MAX_ITEMS or sum(len(r["content"]) for r in rows) + len(content) > MEMORY_MAX_CHARS:
+            raise MemoryFull()
+        now = time.time()
+        cur = db.execute(
+            "INSERT INTO user_memories (user_id, content, created_at) VALUES (?, ?, ?)", (user_id, content, now)
+        )
+    return {"id": cur.lastrowid, "content": content, "created_at": now}, True
+
+
+def delete_memory(memory_id: int, user_id: str) -> bool:
+    with _db() as db:
+        cur = db.execute("DELETE FROM user_memories WHERE id = ? AND user_id = ?", (memory_id, user_id))
     return cur.rowcount > 0
 
 
