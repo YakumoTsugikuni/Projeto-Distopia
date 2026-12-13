@@ -239,7 +239,7 @@ def _forced_call(
     text = messages[-1]["content"]
     # Memória permanente: ferramentas ocultas (não vão ao modelo), valem para qualquer conta com
     # ferramentas neste turno (o esforço baixo não tem nenhuma).
-    call = intent.memory_call(text) if tools_on and context.user_id else None
+    call = intent.memory_call(text, context.memories) if tools_on and context.user_id else None
     if call is None and "listar_diretorio" in offered:
         call = intent.listing_call(text)
     if call is None and "buscar_documentos" in offered:
@@ -400,7 +400,8 @@ async def run(
             nudge = None
             if not retried and schemas and not called_any and honesty.announces_without_doing(content):
                 nudge = honesty.RETRY_ANNOUNCED  # "Vou listar…" e parou: nada foi feito neste turno
-            elif not retried and offers_action:
+            elif not retried and offers_action and not memory_touched:
+                # Com lembrar/esquecer feito, "removido"/"guardado" é verdade: a ação foi na memória.
                 nudge = honesty.retry_message(request, content, attempted=attempted, acted=acted, actions=actions)
                 if truncated and nudge in (honesty.RETRY_DONE, honesty.RETRY_NOT_CALLED):
                     nudge = None  # resposta cortada no teto: um "fiz…" pela metade não basta para julgar

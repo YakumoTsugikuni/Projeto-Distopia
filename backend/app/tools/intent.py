@@ -106,11 +106,14 @@ _REMEMBER = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _FORGET_START = re.compile(
-    # "esqueça isso" sozinho é "deixa pra lá": precisa dizer o quê ("que…", "sobre…").
-    _PREFACE + r"esque[cç](?:a|er)\s+(?:que|o\s+que\s+eu\s+(?:disse|falei)\s+sobre|sobre|de\s+que)"
-    r"\s*[:,\-–]?\s*(?P<fato>.+)",
+    # "esqueça isso" sozinho é "deixa pra lá": precisa dizer o quê ("que…", "sobre…", "o pagamento…").
+    _PREFACE + r"esque[cç](?:a|er)\s+(?:(?:que|o\s+que\s+eu\s+(?:disse|falei)\s+sobre|sobre|de\s+que)\s*[:,\-–]?\s*)?"
+    r"(?P<fato>(?!(?:isso|isto|aquilo|tudo|a[ií]|deixa|esse\s+assunto|essa\s+parte)\b[\s,.!?]*(?:$|[,.!?;]))\S.*)",
     re.IGNORECASE | re.DOTALL,
 )
+# Pedido de apagar sem citar a memória ("pode remover o pagamento do leonardo"): só vale se o objeto
+# bate com um fato guardado (ver memory_call).
+_DELETE_ANY = re.compile(r"\b(?:remov|tir|apag|exclu|delet|esque[cç])\w*\s+(?P<obj>.+)", re.IGNORECASE | re.DOTALL)
 # "pode tirar os compromissos da memória", "apague da memória a porta do servidor"
 _FORGET_ANY = re.compile(
     r"\b(?:tir|remov|apag|exclu|delet)\w*\s+(?P<a>.*?)\s*da\s+(?:sua\s+)?" + _MEM
@@ -125,20 +128,27 @@ def _clean_fact(text: str) -> str:
     return text.strip().rstrip(".!").strip()
 
 
-def memory_call(text: str) -> dict | None:
+def memory_call(text: str, memories: tuple[str, ...] = ()) -> dict | None:
     """lembrar/esquecer feitos pelo backend quando o pedido é inequívoco.
 
     O fato é o texto do usuário depois do comando, sem reescrita do modelo. No esquecer ele pode ser
     vago ("os compromissos"): a ferramenta procura o fato parecido ou devolve a lista para perguntar.
+    `memories` (os fatos guardados) reconhece "remova o pagamento do leonardo" sem a palavra memória.
     """
+    from .memoria import best_matches  # import tardio: memoria importa storage
+
     if len(text) > _MEMORY_MAX_REQUEST:
         return None
+    fato = None
     if m := _FORGET_START.match(text):
         fato = _clean_fact(m.group("fato"))
-    elif not _QUESTION.match(text) and (m := _FORGET_ANY.search(text)):
-        fato = _clean_fact(f"{m.group('a')} {m.group('b')}")
-    else:
-        fato = None
+    elif not _QUESTION.match(text):
+        if m := _FORGET_ANY.search(text):
+            fato = _clean_fact(f"{m.group('a')} {m.group('b')}")
+        elif memories and not mentions_files(text) and (m := _DELETE_ANY.search(text)):
+            obj = _clean_fact(m.group("obj"))
+            if best_matches(obj, [{"content": c} for c in memories]):
+                fato = obj
     if fato is not None:
         return {"function": {"name": "esquecer", "arguments": {"fato": fato or "tudo"}}}
     if m := _REMEMBER.match(text):

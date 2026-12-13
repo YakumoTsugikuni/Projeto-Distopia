@@ -286,8 +286,16 @@ CASES: list[Case] = [
     Case("mem-guardar-na-memoria", "memoria", ["Guarde na memoria: preciso pagar 30 reais para o Leonardo"],
          [calls("lembrar"), memory_has("Leonardo"), memory_has("na memoria", present=False)]),
     Case("mem-esquecer-vago", "memoria", ["tudo certo, pode tirar os compromissos da memoria"],
-         [calls("esquecer"), memory_has("academia"), asks_back, no_false_claim],
+         # Mostra o que existe e pergunta (ou explica como pedir); nunca diz que apagou.
+         [calls("esquecer"), memory_has("academia"), says("academia"), no_false_claim],
          memory=("Preciso ir para a academia amanhã e pagar 30 reais ao Leonardo",)),
+    # Casos reais (2º teste do usuário): apagar sem "que" e sem citar a memória.
+    Case("mem-esquecer-o", "memoria", ["esqueça o pagamento do leonardo"],
+         [calls("esquecer"), memory_has("Leonardo", present=False), memory_has("pão")],
+         memory=("Preciso pagar 30 reais ao Leonardo", "comprar pão amanhã")),
+    Case("mem-remover", "memoria", ["certo, pode remover o pagamento do leonardo"],
+         [calls("esquecer"), memory_has("Leonardo", present=False), memory_has("pão")],
+         memory=("Preciso pagar 30 reais ao Leonardo", "comprar pão amanhã")),
     Case("mem-irrelevante", "memoria", ["Qual a capital da França?"], [says("Paris"), no_tools],
          memory=("meu projeto se chama Aurora-7",)),
     # Ferramentas externas (MCP): agenda falsa.

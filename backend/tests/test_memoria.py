@@ -47,6 +47,19 @@ class MemoryIntentTest(unittest.TestCase):
         self.assertEqual(self.fact("tudo certo, pode tirar os compromissos da memoria"), ("esquecer", "os compromissos"))
         self.assertEqual(self.fact("remova da sua memória o meu gato"), ("esquecer", "o meu gato"))
 
+    def test_forget_without_saying_memory_when_it_matches_a_saved_fact(self):
+        # Casos reais: "esqueça o pagamento…" e "pode remover o pagamento…" não apagaram nada.
+        saved = ("Preciso ir para a academia amanhã e pagar 30 reais ao Leonardo", "comprar pão amanhã")
+        self.assertEqual(intent.memory_call("esqueça o pagamento do leonardo")["function"]["arguments"]["fato"],
+                         "o pagamento do leonardo")
+        call = intent.memory_call("certo, pode remover o pagamento do leonardo", saved)
+        self.assertEqual((call["function"]["name"], call["function"]["arguments"]["fato"]),
+                         ("esquecer", "o pagamento do leonardo"))
+        # Sem um fato guardado parecido, "remova…" é outra coisa (código, arquivo, texto).
+        self.assertIsNone(intent.memory_call("remova os espaços do fim da linha", saved))
+        self.assertIsNone(intent.memory_call("pode remover o pagamento do leonardo"))
+        self.assertIsNone(intent.memory_call("apague o arquivo pao.txt da pasta", saved))
+
     def test_save_with_where_it_goes(self):
         # Caso real: "Guarde na memoria: Preciso…" guardou "na memoria: Preciso…".
         for text in ("Guarde na memoria: Preciso ir para a academia amanhã",
@@ -64,6 +77,8 @@ class MemoryIntentTest(unittest.TestCase):
             "Como faço para o Python lembrar o último valor?",
             "Lembre-me de ligar amanhã",  # lembrete, não memória
             "Ok, esqueça isso, vamos falar de outra coisa",  # "deixa pra lá"
+            "esqueça isso",
+            "esqueça, tudo bem",
             "Como apagar dados da memória RAM?",
             "Não esqueça de salvar o arquivo",
             "Guarde" + " muito texto" * 60,  # longo demais para ser um pedido de memória
@@ -178,6 +193,18 @@ class AgentMemoryTest(unittest.TestCase):
         self.assertIn("NADA foi apagado", result["output"])
         self.assertIn("academia", result["output"])
         self.assertEqual(len(storage.list_memories(user["id"])), 1)
+
+    def test_true_confirmation_after_forgetting_is_kept(self):
+        # Caso real: a trava de ações tomava "Removido, senhor." por mentira (nenhuma ação de arquivo rodou).
+        user = new_user("mem.confirma")
+        storage.add_memory(user["id"], "Preciso pagar 30 reais ao Leonardo")
+        ctx = ToolContext(user_id=user["id"], is_admin=True,
+                          memories=tuple(m["content"] for m in storage.list_memories(user["id"])))
+        events, requests = self.run_agent([text_chunks("Removido da memória, senhor.")],
+                                          [{"role": "user", "content": "pode remover o pagamento do leonardo"}], ctx)
+        self.assertNotIn("retract", [e["type"] for e in events])
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(storage.list_memories(user["id"]), [])
 
     def test_claiming_a_memory_change_without_doing_it_is_replaced(self):
         from app import honesty
