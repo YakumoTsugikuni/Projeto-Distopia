@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
+import time
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
@@ -14,7 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, confirmations, documents, mcp_client, modes, ollama_client, storage
+from . import auth, confirmations, documents, mcp_client, modes, ollama_client, storage, telemetry
 from .chat import run_turn
 from .config import FRONTEND_DIR, settings
 from .ollama_client import OllamaError
@@ -527,6 +529,45 @@ def delete_document(document_id: str, user: dict = Depends(auth.current_user)):
         raise HTTPException(404, "Documento não encontrado")
     documents.remove(document)
     return {"ok": True}
+
+
+# ---------- Mini monitor (ESP32 + OLED; ver telemetry.py) ----------
+
+
+@app.get("/api/monitor/status")
+async def monitor_status(request: Request):
+    """Estado ao vivo, sem cookie de sessão: exige o DISTOPIA_MONITOR_TOKEN no cabeçalho.
+
+    Sem token configurado a rota se comporta como inexistente.
+    """
+    expected = settings.monitor_token
+    if not expected:
+        raise HTTPException(404, "Not Found")
+    received = request.headers.get("x-monitor-token", "")
+    if not secrets.compare_digest(received.encode(), expected.encode()):
+        raise HTTPException(401, "Token inválido")
+    live = telemetry.snapshot()
+    usage = await telemetry.model_usage(request.app.state.http)
+    cpu, ram = telemetry.host_usage()
+    payload = {
+        "v": 1,
+        "state": live["state"],
+        "model": settings.model[:20],
+        "loaded": usage["loaded"],
+        "ollama": usage["ollama"],
+        "tps": live["tps"],
+        "tok": live["tok"],
+        "lat_ms": live["lat_ms"],
+        "total_ms": live["total_ms"],
+        "queue": live["queue"],
+        "tool": live["tool"],
+        "vram_mb": usage["vram_mb"],
+        "gpu": usage["gpu"],
+        "cpu": cpu,
+        "ram": ram,
+        "ts": int(time.time()),
+    }
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 # Por último: tudo que não é /api/* serve o frontend (a tela de login é pública).

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 import anyio
 import httpx
 
-from . import agent, memory, modes, storage
+from . import agent, memory, modes, storage, telemetry
 from .tools.context import ToolContext
 
 log = logging.getLogger("distopia.chat")
@@ -56,8 +56,10 @@ async def run_turn(
             meta = {"interrupted": True} if interrupted else None
             storage.add_message(conversation_id, "assistant", text, meta)
 
+    turn = telemetry.begin()  # estado ao vivo do mini monitor
     try:
         async for event in agent.run(client, history, context, options):
+            turn.event(event)
             kind = event["type"]
             if kind == "token":
                 segment += event["text"]
@@ -76,7 +78,11 @@ async def run_turn(
             elif kind == "done":
                 finished = True
             yield event
+    except Exception:
+        telemetry.failed()
+        raise
     finally:
+        turn.end()
         # Síncrono de propósito: em cancelamento não é possível aguardar outra thread.
         try:
             flush(interrupted=not finished)

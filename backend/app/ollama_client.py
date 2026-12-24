@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 
 import httpx
 
+from . import telemetry
 from .config import settings
 
 
@@ -68,4 +69,6 @@ async def chat_stream(
             chunk = json.loads(line)
             if "error" in chunk:
                 raise OllamaError(str(chunk["error"]))
+            if chunk.get("done"):
+                telemetry.generation_done(chunk)
             yield chunk

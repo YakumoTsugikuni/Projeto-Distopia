@@ -52,6 +52,7 @@ class Settings:
     num_predict: int
     prewarm: bool
     think: bool | None
+    monitor_token: str
 
 
 def load_settings() -> Settings:
@@ -93,6 +94,8 @@ def load_settings() -> Settings:
         # "Modo pensamento" de modelos que o têm (qwen3…): vazio = padrão do modelo e nada é
         # enviado (o qwen2.5 não aceita o campo); 0 = desligado (mais rápido); 1 = ligado.
         think=_optional_bool(get("DISTOPIA_THINK", "")),
+        # Mini monitor (ESP32): senha própria do endpoint de telemetria. Vazio = desligado.
+        monitor_token=get("DISTOPIA_MONITOR_TOKEN", ""),
     )
 
 

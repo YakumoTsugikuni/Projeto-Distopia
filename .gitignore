@@ -11,3 +11,6 @@ distopia.exe
 # pacote do CLI (backend/pyproject.toml)
 build/
 *.egg-info/
+
+# mini monitor: Wi-Fi e token
+esp32/distopia_monitor/config.h
