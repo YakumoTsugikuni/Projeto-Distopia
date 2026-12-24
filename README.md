@@ -30,6 +30,7 @@ backend/
     storage.py           contas, conversas e registro de documentos em SQLite (%LOCALAPPDATA%\Distopia\distopia.db)
     chat.py              um turno: histórico do banco -> agente -> gravação (e agenda o resumo)
     memory.py            resumo automático do início de conversas longas
+    telemetry.py         estado ao vivo para o mini monitor (GET /api/monitor/status, com token próprio)
     modes.py             Tipos de Esforço e Tipos de Retorno (num_ctx, num_predict, ferramentas, RAG)
     mcp_client.py        servidores MCP externos (mcp.json) viram ferramentas da Distopia
     mcp_server.py        a Distopia como servidor MCP (stdio) para Claude Code, VS Code etc.
@@ -38,6 +39,7 @@ backend/
   tests/
 frontend/
   index.html  style.css  app.js     login + chat com streaming
+esp32/                   mini monitor (ESP32 + OLED): firmware e instruções em esp32/README.md
 src-tauri/               aplicativo desktop (Tauri v2)
   src/main.rs            inicia o backend, espera responder e abre a interface
   shell/                 tela de carregamento local
